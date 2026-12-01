@@ -73,3 +73,54 @@ func TestTokenSources(t *testing.T) {
 		t.Fatal("an explicitly empty token argument must warn and override the environment")
 	}
 }
+
+func TestHelpDoesNotPrintEnvironmentURL(t *testing.T) {
+	const sentinel = "https://private-qr-help-sentinel.example.test"
+	t.Setenv("USAGEWIDGET_QR_TEST_PROCESS", "1")
+	t.Setenv("USAGEWIDGET_PUBLIC_URL", sentinel)
+	t.Setenv("USAGEWIDGET_TOKEN", "")
+	for _, helpFlag := range []string{"-h", "--help"} {
+		t.Run(helpFlag, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestQRProcess$", "--", helpFlag)
+			output, err := cmd.CombinedOutput()
+			if err != nil || !bytes.Contains(output, []byte("Usage of")) || !bytes.Contains(output, []byte("-url")) {
+				t.Fatal("help must succeed and describe the URL flag")
+			}
+			if bytes.Contains(output, []byte(sentinel)) {
+				t.Fatal("help must not disclose the environment URL")
+			}
+		})
+	}
+}
+
+func TestURLSources(t *testing.T) {
+	const envURL = "https://env.example.test"
+	const otherURL = "https://other.example.test"
+	t.Setenv("USAGEWIDGET_QR_TEST_PROCESS", "1")
+	t.Setenv("USAGEWIDGET_TOKEN", "test-only-token-0123456789abcdef0123456789")
+	run := func(env string, args ...string) ([]byte, error) {
+		t.Helper()
+		t.Setenv("USAGEWIDGET_PUBLIC_URL", env)
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestQRProcess$", "--"}, args...)...)
+		return cmd.Output()
+	}
+	want, err := run("", "-url", envURL)
+	if err != nil || len(want) == 0 {
+		t.Fatal("explicit URL must generate a QR")
+	}
+	got, err := run(envURL)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatal("environment URL must generate the same QR as an explicit URL")
+	}
+	got, err = run(otherURL, "-url", envURL)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatal("explicit URL must override the environment URL")
+	}
+	got, err = run(otherURL)
+	if err != nil || len(got) == 0 || bytes.Equal(got, want) {
+		t.Fatal("different environment URLs must generate different QRs")
+	}
+	if _, err := run(envURL, "-url="); err == nil {
+		t.Fatal("explicitly empty URL must override the environment")
+	}
+}

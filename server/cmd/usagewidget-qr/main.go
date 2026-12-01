@@ -11,16 +11,23 @@ import (
 )
 
 func main() {
-	serverURL := flag.String("url", os.Getenv("USAGEWIDGET_PUBLIC_URL"), "private HTTPS UsageWidget server URL")
+	serverURL := flag.String("url", "", "private HTTPS UsageWidget server URL")
 	token := flag.String("token", "", "UsageWidget bearer token")
 	flag.Parse()
+	urlProvided := false
 	tokenProvided := false
 	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "url" {
+			urlProvided = true
+		}
 		if f.Name == "token" {
 			tokenProvided = true
 			fmt.Fprintln(os.Stderr, "usagewidget: -token is deprecated; use USAGEWIDGET_TOKEN to keep the bearer token out of process arguments")
 		}
 	})
+	if !urlProvided {
+		*serverURL = os.Getenv("USAGEWIDGET_PUBLIC_URL")
+	}
 	if !tokenProvided {
 		*token = os.Getenv("USAGEWIDGET_TOKEN")
 	}
