@@ -125,7 +125,7 @@ func TestInvalidProviderTokenRefreshesAndRetriesOnce(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 		})},
 	}
-	if err := client.SendWidgetRefresh(context.Background(), "widget-token"); err != nil {
+	if err := client.SendWidgetRefresh(context.Background(), "abcd"); err != nil {
 		t.Fatalf("expected refreshed retry to succeed: %v", err)
 	}
 	if requests != 2 || authorizations[0] == authorizations[1] {
@@ -153,7 +153,7 @@ func TestAPNSTransportErrorsRedactPushTokens(t *testing.T) {
 		{"tls", &x509.UnknownAuthorityError{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const pushToken = "synthetic-push-token-must-not-be-logged"
+			const pushToken = "deadbeef0123456789abcdef"
 			requests := 0
 			client := &apnsClient{
 				key: testKey(t), keyID: "K", teamID: "T", bundleID: "bundle", host: "apns.test",
@@ -280,5 +280,37 @@ func decodeSegment(t *testing.T, seg string, v any) {
 	}
 	if err := json.Unmarshal(raw, v); err != nil {
 		t.Fatalf("unmarshal segment: %v", err)
+	}
+}
+
+func TestStoredInvalidDeviceTokenRejectedAtDeliveryWithoutDisclosure(t *testing.T) {
+	const invalid = "not-a-token"
+	client := &apnsClient{}
+	for _, err := range []error{
+		client.SendAlert(context.Background(), invalid, Event{}),
+		client.SendWidgetRefresh(context.Background(), invalid),
+	} {
+		if err == nil || err.Error() != "invalid device token" {
+			t.Fatal("expected fixed invalid device token error")
+		}
+	}
+	store := openTestStore(t)
+	if err := store.UpsertDevice("phone", invalid, invalid); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	result := NewPoller(store, nil, client, nil).dispatch(context.Background(), true)
+	if result.Delivery.WidgetRefresh.Failed != 1 {
+		t.Fatal("expected stored invalid widget token to fail delivery")
+	}
+	if !strings.Contains(logs.String(), "invalid device token") || strings.Contains(logs.String(), invalid) {
+		t.Fatal("expected fixed category without token disclosure in logs")
+	}
+	device, found, err := store.GetDevice("phone")
+	if err != nil || !found || device.APNsToken != invalid || device.WidgetToken != invalid {
+		t.Fatal("stored device tokens were changed")
 	}
 }
