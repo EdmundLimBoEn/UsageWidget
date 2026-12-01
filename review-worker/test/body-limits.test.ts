@@ -80,14 +80,14 @@ describe("field limits", () => {
     expect((await settings({ quietHours: { timeZone: "x".repeat(129) } })).status).toBe(400);
   });
 
-  it.each(["apnsToken", "widgetToken"])("bounds %s without truncating accepted tokens", async (key) => {
+  it.each(["apnsToken", "widgetToken"])("bounds %s and acknowledges accepted registrations", async (key) => {
     for (const size of [0, 64, 1024, 1025]) {
       const token = "a".repeat(size);
       const response = await SELF.fetch("https://example.com/v1/devices", {
         method: "POST", headers, body: JSON.stringify({ deviceID: "test-device", [key]: token }),
       });
       expect(response.status).toBe(size <= 1024 ? 200 : 400);
-      if (response.status === 200) expect(await response.json()).toMatchObject({ [key]: token });
+      if (response.status === 200) expect(await response.json()).toEqual({ deviceID: "test-device" });
     }
   });
 

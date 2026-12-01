@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { REVIEW_TOKEN } from "../src/token";
 import {
   COLLECTOR_REQUIRED_KEYS,
-  DEVICE_REQUIRED_KEYS,
   FORECAST_REQUIRED_KEYS,
   HEALTH_REQUIRED_KEYS,
   POLL_REQUIRED_KEYS,
@@ -125,16 +124,18 @@ describe("App Review worker", () => {
     expect(settings.notificationsEnabled).toBe(false);
   });
 
-  it("registers a device using DeviceRegistration keys", async () => {
+  it.each([
+    { apnsToken: "synthetic-alert", widgetToken: "synthetic-widget" },
+    { apnsToken: "synthetic-alert" },
+    { widgetToken: "" },
+  ])("acknowledges device registration with only the device ID (%j)", async (tokens) => {
     const { status, body } = await json("/v1/devices", {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: `Bearer ${REVIEW_TOKEN}` },
-      body: JSON.stringify({ deviceID: "review-iphone-1", apnsToken: "deadbeef" }),
+      body: JSON.stringify({ deviceID: "review-iphone-1", ...tokens }),
     });
     expect(status).toBe(200);
-    const device = assertObjectWithKeys("DeviceRegistration", body, DEVICE_REQUIRED_KEYS);
-    expect(device.deviceID).toBe("review-iphone-1");
-    expect(device.apnsToken).toBe("deadbeef");
+    expect(body).toEqual({ deviceID: "review-iphone-1" });
   });
 
   it("returns PollResult for a forced poll", async () => {
