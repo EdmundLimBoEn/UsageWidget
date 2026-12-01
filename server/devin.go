@@ -47,7 +47,12 @@ func newDevinCollector(key, url string, client *http.Client) *devinCollector {
 	if client == nil {
 		client = &http.Client{Timeout: devinFetchTimeout}
 	}
-	return &devinCollector{key: key, url: url, httpClient: client}
+	// The fixed endpoint must not redirect a request containing the service key.
+	configured := *client
+	configured.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &devinCollector{key: key, url: url, httpClient: &configured}
 }
 
 func attachDevinLimits(ctx context.Context, body []byte) []byte {
