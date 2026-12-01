@@ -163,42 +163,58 @@ func TestPollerPreservesLastKnownUsageForErroredProvider(t *testing.T) {
 }
 
 func TestPollerPreservesLastKnownUsageForStaleProvider(t *testing.T) {
-	poller, store, _, client := newPollerHarness(t)
-	responses := []string{
-		`{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","used":25,"limit":100,"utilization":0.25,"windowSeconds":18000,"label":"Session","resetsAt":"RESET"}}},"claude":{"resources":{"session":{"unit":"percent","used":10,"limit":100,"utilization":0.1,"windowSeconds":18000,"label":"Session"}}}}}`,
-		`{"schema":"crossusage.limits.v1","providers":{"codex":{"stale":true,"resources":{}},"claude":{"resources":{"session":{"unit":"percent","used":20,"limit":100,"utilization":0.2,"windowSeconds":18000,"label":"Session"}}}},"errors":[]}`,
-	}
-	reset := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
-	request := 0
-	client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-		body := strings.ReplaceAll(responses[request], "RESET", reset)
-		request++
-		return testHTTPResponse(http.StatusOK, body), nil
-	})}
+	for _, tc := range []struct {
+		name    string
+		balance string
+		want    int
+	}{
+		{"reported", `"credits":{"kind":"balance","unit":"credits","available":7}`, 7},
+		{"zero", `"credits":{"kind":"balance","unit":"credits","available":0}`, 0},
+		{"absent", "", 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			poller, store, _, client := newPollerHarness(t)
+			responses := []string{
+				`{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","used":25,"limit":100,"utilization":0.25,"windowSeconds":18000,"label":"Session","resetsAt":"RESET"},"credits":{"kind":"balance","unit":"credits","available":10}}},"claude":{"resources":{"session":{"unit":"percent","used":10,"limit":100,"utilization":0.1,"windowSeconds":18000,"label":"Session"}}}}}`,
+				`{"schema":"crossusage.limits.v1","providers":{"codex":{"stale":true,"resources":{BALANCE}},"claude":{"resources":{"session":{"unit":"percent","used":20,"limit":100,"utilization":0.2,"windowSeconds":18000,"label":"Session"}}}},"errors":[]}`,
+			}
+			reset := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+			request := 0
+			client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				body := strings.ReplaceAll(responses[request], "RESET", reset)
+				body = strings.ReplaceAll(body, "BALANCE", tc.balance)
+				request++
+				return testHTTPResponse(http.StatusOK, body), nil
+			})}
 
-	if result := poller.PollNow(context.Background()); !result.Success {
-		t.Fatalf("first poll failed: %+v", result)
-	}
-	for _, provider := range latestSnap(t, store).Providers {
-		if provider.ID == "codex" && (len(provider.Windows) != 1 || provider.Windows[0].Forecast == nil) {
-			t.Fatal("seed Codex reading must have a forecast")
-		}
-	}
-	if result := poller.PollNow(context.Background()); !result.Success {
-		t.Fatalf("second poll failed: %+v", result)
-	}
+			if result := poller.PollNow(context.Background()); !result.Success {
+				t.Fatalf("first poll failed: %+v", result)
+			}
+			for _, provider := range latestSnap(t, store).Providers {
+				if provider.ID == "codex" && (len(provider.Windows) != 1 || provider.Windows[0].Forecast == nil) {
+					t.Fatal("seed Codex reading must have a forecast")
+				}
+			}
+			if result := poller.PollNow(context.Background()); !result.Success {
+				t.Fatalf("second poll failed: %+v", result)
+			}
 
-	byID := map[string]Provider{}
-	for _, provider := range latestSnap(t, store).Providers {
-		byID[provider.ID] = provider
-	}
-	codex := byID["codex"]
-	if !codex.Stale || codex.Error != "" || len(codex.Windows) != 1 || codex.Windows[0].UsedPercent != 25 || codex.Windows[0].Forecast != nil {
-		t.Fatalf("stale Codex reading was not preserved without forecast: %+v", codex)
-	}
-	claude := byID["claude_code"]
-	if claude.Stale || claude.Error != "" || len(claude.Windows) != 1 || claude.Windows[0].UsedPercent != 20 {
-		t.Fatalf("healthy Claude reading was not updated: %+v", claude)
+			byID := map[string]Provider{}
+			for _, provider := range latestSnap(t, store).Providers {
+				byID[provider.ID] = provider
+			}
+			codex := byID["codex"]
+			if !codex.Stale || codex.Error != "" || len(codex.Windows) != 1 || codex.Windows[0].UsedPercent != 25 || codex.Windows[0].Forecast != nil {
+				t.Fatalf("stale Codex reading was not preserved without forecast: %+v", codex)
+			}
+			if codex.Credits == nil || codex.Credits.AvailableCount != tc.want {
+				t.Fatalf("saved Codex credits = %+v, want %d", codex.Credits, tc.want)
+			}
+			claude := byID["claude_code"]
+			if claude.Stale || claude.Error != "" || len(claude.Windows) != 1 || claude.Windows[0].UsedPercent != 20 {
+				t.Fatalf("healthy Claude reading was not updated: %+v", claude)
+			}
+		})
 	}
 }
 
