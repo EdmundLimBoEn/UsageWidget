@@ -15,6 +15,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--migrate-db" {
+		store, err := server.OpenStore(os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	os.Exit(run())
 }
 

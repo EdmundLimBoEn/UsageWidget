@@ -449,9 +449,15 @@ do_backup() {
 validate_restore_database() {
   local db=$1 version
   [[ $(sqlite3 -batch -bail -readonly "$db" 'PRAGMA integrity_check;') == ok ]] || return 1
-  version="$(sqlite3 -batch -bail -readonly "$db" 'SELECT MAX(version) FROM schema_migrations;')" || return 1
-  # Keep the supported migration range in sync with server/store.go.
-  case "$version" in 1|2|3) ;; *) return 1 ;; esac
+  local migration_table
+  migration_table="$(sqlite3 -batch -bail -readonly "$db" "SELECT count(*) FROM sqlite_master WHERE name='schema_migrations';")" || return 1
+  if [[ $migration_table == 0 ]]; then
+    version=0
+  else
+    version="$(sqlite3 -batch -bail -readonly "$db" 'SELECT MAX(version) FROM schema_migrations;')" || return 1
+    # Keep the supported migration range in sync with server/store.go.
+    case "$version" in 1|2|3) ;; *) return 1 ;; esac
+  fi
   sqlite3 -batch -bail -readonly "$db" '
     SELECT id, fetched_at, payload FROM snapshots LIMIT 0;
     SELECT key, value FROM settings LIMIT 0;
@@ -460,6 +466,12 @@ validate_restore_database() {
     SELECT window_id, used_percent, resets_at, credits_available, updated_at FROM window_state LIMIT 0;
     SELECT id, polled_at, success, snapshot_changed, duration_ms, error FROM poll_runs LIMIT 0;
   ' || return 1
+  # Only the recognized legacy base schema may enter the daemon's migration path.
+  if (( version == 0 )); then
+    "$PREFIX/current/bin/usagewidgetd" --migrate-db "$db" || return 1
+    version="$(sqlite3 -batch -bail -readonly "$db" 'SELECT MAX(version) FROM schema_migrations;')" || return 1
+    [[ $version == 3 ]] || return 1
+  fi
   if (( version >= 2 )); then
     sqlite3 -batch -bail -readonly "$db" '
       SELECT event_key, device_id, payload, created_at FROM pending_alerts LIMIT 0;

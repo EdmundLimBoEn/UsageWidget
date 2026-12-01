@@ -75,7 +75,11 @@ wait_for_health() {
   local path
   path="$(destination)"
   [[ $(sqlite3 -readonly "$path" 'PRAGMA integrity_check') == ok ]] || return 1
-  [[ -n $(rows "$path") ]] || return 1
+  if [[ $MODE == legacy ]]; then
+    [[ $(sqlite3 -readonly "$path" "SELECT value FROM settings WHERE key='poll_interval_minutes'") == 15 ]] || return 1
+  else
+    [[ -n $(rows "$path") ]] || return 1
+  fi
   [[ $MODE != health-failure || $(rows "$path") != backup ]]
 }
 tar() {
@@ -119,6 +123,9 @@ restore_result() {
   result=$?
   set -e
 }
+PREFIX="$TEST_DIR/prefix"
+mkdir -p "$PREFIX/current/bin"
+(cd "$ROOT/server" && go build -o "$PREFIX/current/bin/usagewidgetd" ./cmd/usagewidgetd)
 for invalid in text unrelated incomplete future; do
   live_database
   mkdir -p "$TEST_DIR/invalid"
@@ -265,5 +272,23 @@ RESTORE_FILE="$TEST_DIR/database-only.tar.gz"
 tar -czf "$RESTORE_FILE" -C "$TEST_DIR/archive" usagewidget.db
 (do_restore) >"$TEST_DIR/output" 2>&1
 [[ $(rows "$TEST_DIR/current database.db") == backup ]]
+
+# The daemon's unversioned fixture must survive backup, restore and reopening.
+legacy_db="$TEST_DIR/current database.db"
+rm -f "$legacy_db"
+sqlite3 "$legacy_db" <"$ROOT/server/testdata/legacy.sql"
+do_backup >"$TEST_DIR/output"
+RESTORE_FILE=$(cat "$TEST_DIR/output")
+database "$legacy_db" replaced
+MODE=legacy
+restore_result
+if [[ $result != 0 ]]; then cat "$TEST_DIR/output" >&2; exit 1; fi
+[[ $(sqlite3 "$legacy_db" 'SELECT MAX(version) FROM schema_migrations') == 3 ]]
+"$PREFIX/current/bin/usagewidgetd" --migrate-db "$legacy_db"
+[[ $(sqlite3 "$legacy_db" "SELECT value FROM settings WHERE key='poll_interval_minutes'") == 15 ]]
+[[ $(sqlite3 "$legacy_db" "SELECT apns_token || ':' || widget_token FROM devices WHERE device_id='phone'") == alert:widget ]]
+[[ $(sqlite3 "$legacy_db" "SELECT count(*) FROM events WHERE event_key='danger:legacy'") == 1 ]]
+[[ $(sqlite3 "$legacy_db" "SELECT payload FROM snapshots WHERE fetched_at='2026-07-19T00:00:00Z'") == '{}' ]]
+[[ $(sqlite3 "$legacy_db" 'SELECT MAX(version) FROM schema_migrations') == 3 ]]
 
 echo 'restore tests passed'
