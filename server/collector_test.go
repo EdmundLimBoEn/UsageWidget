@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -40,7 +41,7 @@ func TestCollectorReturnsPartialJSONWhenCLIExitsNonZero(t *testing.T) {
 	binary := collectorScript(t, `printf '{"schema":"crossusage.limits.v1","providers":{"codex":{"displayName":"Codex","resources":{}}},"errors":[{"providerId":"claude","message":"No available fetch strategy for claude."}]}'; exit 1`)
 	rec := httptest.NewRecorder()
 	NewCollectorWithArgs(binary, []string{"probe"}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"No available fetch strategy for claude."`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authentication required"`) {
 		t.Fatalf("unexpected partial response %d: %s", rec.Code, rec.Body.String())
 	}
 }
@@ -233,5 +234,52 @@ func TestDirectCollectionDiscardsOversizedDiagnostics(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "crossusage: command failed") || strings.Contains(logs.String(), tail) {
 		t.Fatal("expected only safe diagnostics in log")
+	}
+}
+
+func TestCollectorClassifiesProviderErrorsInEnvelope(t *testing.T) {
+	t.Setenv(devinServiceKeyEnv, "")
+	const marker = "synthetic-provider-diagnostic"
+	script := `printf '{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{}}},"errors":[{"providerId":"claude","message":"rate limited: ` + marker + `"},{"providerId":"devin","message":"unexpected failure: ` + marker + `"}]}'`
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		prefix string
+	}{
+		{"catalog", nil, ""},
+		{"catalog fallback", nil, `if [ "$#" -gt 2 ]; then echo "unknown plugin" >&2; exit 2; fi
+`},
+		{"explicit", []string{"probe"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := collectorScript(t, tc.prefix+script)
+			rec := httptest.NewRecorder()
+			NewCollectorWithArgs(binary, tc.args).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), marker) {
+				t.Fatal("collector did not return a redacted successful envelope")
+			}
+			var env limitsV1Envelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := env.Providers["codex"]; !ok || len(env.Errors) != 2 ||
+				env.Errors[0] != (limitsV1Error{ProviderID: "claude", Message: "rate limited"}) ||
+				env.Errors[1] != (limitsV1Error{ProviderID: "devin", Message: "provider request failed"}) {
+				t.Fatal("expected successful provider and classified error entries")
+			}
+		})
+	}
+}
+
+func TestCollectorRejectsMalformedLimitsEnvelopeWithProviderDiagnostic(t *testing.T) {
+	t.Setenv(devinServiceKeyEnv, "")
+	const marker = "synthetic-provider-diagnostic"
+	binary := collectorScript(t, `printf '{"schema":"crossusage.limits.v1","providers":{},"errors":[{"providerId":"claude","message":"`+marker+`"},{"providerId":"devin","message":123}]}'`)
+	for _, args := range [][]string{nil, {"probe"}} {
+		rec := httptest.NewRecorder()
+		NewCollectorWithArgs(binary, args).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
+		if rec.Code < 400 || strings.Contains(rec.Body.String(), marker) {
+			t.Fatal("malformed limits response must not expose unclassified diagnostics")
+		}
 	}
 }

@@ -80,7 +80,12 @@ func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "collector returned invalid JSON", http.StatusBadGateway)
 		return
 	}
-	writeCollectedJSON(w, attachDevinLimits(ctx, body))
+	body, err := classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, body))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeCollectedJSON(w, body)
 }
 
 // collectorOutput retains only the prefix and drains the rest so output limits
