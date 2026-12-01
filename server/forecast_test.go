@@ -227,3 +227,44 @@ func TestSaveSnapshotWithForecastsPaceBeyondDurationRange(t *testing.T) {
 		t.Fatalf("expected by-reset projection, got %+v", f)
 	}
 }
+
+func TestForecastOnPaceAtReset(t *testing.T) {
+	now := time.Date(2026, 7, 19, 2, 30, 0, 0, time.UTC)
+	reset := now.Add(150 * time.Minute)
+	check := func(t *testing.T, f *WindowForecast, source string) {
+		t.Helper()
+		if f == nil || f.Source != source || f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(reset) {
+			t.Fatalf("expected %s exhaustion exactly at reset, got %+v", source, f)
+		}
+		if want := "resets 2h 30m · on track until reset"; f.Annotation != want {
+			t.Errorf("annotation=%q, want %q", f.Annotation, want)
+		}
+	}
+
+	t.Run("pace", func(t *testing.T) {
+		check(t, paceProjection(50, reset, "5h", now), "pace")
+	})
+
+	t.Run("history", func(t *testing.T) {
+		store, err := OpenStore(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		for i, used := range []float64{40, 45, 50} {
+			snap := Snapshot{
+				FetchedAt: now.Add(time.Duration(i-2) * 15 * time.Minute),
+				Providers: []Provider{{ID: "codex", Windows: []Window{{
+					ID: "codex.primary", WindowLabel: "5h", UsedPercent: used,
+					RemainingPercent: 100 - used, ResetsAt: &reset,
+				}}}},
+			}
+			if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+				t.Fatal(err)
+			}
+			if i == 2 {
+				check(t, snap.Providers[0].Windows[0].Forecast, "history")
+			}
+		}
+	})
+}

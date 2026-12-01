@@ -38,16 +38,15 @@ func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string,
 					forecast.BurnRatePercentPerHour = pctPerMinute * 60
 					forecast.BasedOnHours = elapsed.Hours()
 					remainingPct := 100 - usedPercent
-					minutesTo100 := remainingPct / pctPerMinute
-					if minutesTo100 > 0 {
-						nanosTo100 := minutesTo100 * float64(time.Minute)
+					nanosTo100 := float64(elapsed) * (remainingPct / usedPercent)
+					if nanosTo100 > 0 {
 						// float64(math.MaxInt64) rounds up to 2^63, so the bound is exclusive.
 						representable := nanosTo100 < float64(math.MaxInt64)
 						var d time.Duration
 						if representable {
 							d = time.Duration(nanosTo100)
 							forecast.EstimatedExhaustionAt = now.Add(d).UTC()
-							forecast.ExhaustsBeforeReset = resetIn > 0 && d <= resetIn
+							forecast.ExhaustsBeforeReset = resetIn > 0 && d < resetIn
 						}
 						if resetIn > 0 && (!representable || d > resetIn) {
 							projectedPct := usedPercent + pctPerMinute*resetIn.Minutes()
@@ -61,6 +60,8 @@ func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string,
 							pct := float64(n)
 							forecast.ProjectedPercentAtReset = &pct
 							projPart = fmt.Sprintf("~%d%% by reset", n)
+						} else if d == resetIn {
+							projPart = "on track until reset"
 						} else if d > 0 {
 							projPart = "100% in " + formatDurationShort(d)
 						}
