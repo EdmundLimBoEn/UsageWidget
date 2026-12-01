@@ -8,6 +8,6 @@
     "dev:install-worker": "cf dev"
   },
   "devDependencies": {
-    "wrangler": "^4.26.0"
+    "wrangler": "^4.153.0"
   }
 }
