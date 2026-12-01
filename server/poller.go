@@ -277,7 +277,7 @@ func (p *Poller) preserveLastKnownProviderUsage(snapshot *Snapshot) {
 	for i := range snapshot.Providers {
 		current := &snapshot.Providers[i]
 		seen[current.ID] = true
-		if current.Error == "" || len(current.Windows) != 0 {
+		if len(current.Windows) != 0 || (!current.Stale && current.Error == "") {
 			continue
 		}
 		prior, found := byID[current.ID]
