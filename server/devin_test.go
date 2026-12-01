@@ -114,7 +114,10 @@ func TestMockedDevinCollectorMergesIntoCrossUsagePayload(t *testing.T) {
 func TestMissingDevinKeyLeavesOtherProvidersAlone(t *testing.T) {
 	base := `{"schema":"crossusage.limits.v1","providers":{"codex":{"displayName":"Codex","resources":{"session":{"unit":"percent","used":10,"limit":100,"utilization":0.1,"label":"Session"}}}},"errors":[]}`
 	t.Setenv(devinServiceKeyEnv, "")
-	got := attachDevinLimits(context.Background(), []byte(base))
+	got, err := attachDevinLimits(context.Background(), []byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(got) != base {
 		t.Fatalf("missing key must be a no-op, got %s", got)
 	}
