@@ -236,6 +236,9 @@ func TestForecastOnPaceAtReset(t *testing.T) {
 		if f == nil || f.Source != source || f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(reset) {
 			t.Fatalf("expected %s exhaustion exactly at reset, got %+v", source, f)
 		}
+		if f.ProjectedPercentAtReset != nil {
+			t.Errorf("exact-reset forecast should not carry a projected percent: %v", *f.ProjectedPercentAtReset)
+		}
 		if want := "resets 2h 30m · on track until reset"; f.Annotation != want {
 			t.Errorf("annotation=%q, want %q", f.Annotation, want)
 		}
@@ -267,4 +270,60 @@ func TestForecastOnPaceAtReset(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSaveSnapshotWithForecastsHistoryPercentAtReset(t *testing.T) {
+	now := time.Date(2026, 7, 19, 2, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	for _, tc := range []struct {
+		source     string
+		samples    []float64
+		rate       float64
+		eta        time.Time
+		percent    float64
+		annotation string
+	}{
+		{"history", []float64{30, 31, 32}, 4, now.Add(17 * time.Hour), 44, "resets 3h · ~44% by reset"},
+		{"pace", []float64{32}, 16, now.Add(255 * time.Minute), 80, "resets 3h · ~80% by reset"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			store, err := OpenStore(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			for i, used := range tc.samples {
+				snap := Snapshot{
+					FetchedAt: now.Add(time.Duration(i-len(tc.samples)+1) * 15 * time.Minute),
+					Providers: []Provider{{ID: "codex", Windows: []Window{{
+						ID: "codex.primary", WindowLabel: "5h", UsedPercent: used,
+						RemainingPercent: 100 - used, ResetsAt: &reset,
+					}}}},
+				}
+				if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, payload, ok, err := store.LatestSnapshot()
+			if err != nil || !ok {
+				t.Fatalf("latest: %v %v", ok, err)
+			}
+			var got Snapshot
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			f := got.Providers[0].Windows[0].Forecast
+			if f == nil || f.Source != tc.source || f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(tc.eta) || f.BurnRatePercentPerHour != tc.rate {
+				t.Fatalf("expected %s forecast with %v pp/hour and ETA %v, got %+v", tc.source, tc.rate, tc.eta, f)
+			}
+			if f.ProjectedPercentAtReset == nil {
+				t.Error("projected percent missing")
+			} else if *f.ProjectedPercentAtReset != tc.percent {
+				t.Errorf("projected percent=%v, want %v", *f.ProjectedPercentAtReset, tc.percent)
+			}
+			if f.Annotation != tc.annotation {
+				t.Errorf("annotation=%q, want %q", f.Annotation, tc.annotation)
+			}
+		})
+	}
 }

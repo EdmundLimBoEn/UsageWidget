@@ -77,9 +77,14 @@ func forecastWindowTx(tx *sql.Tx, windowID, epoch string, resetsAt time.Time, cu
 		return nil, nil
 	}
 	estimated := now.Add(time.Duration(((100 - current) / slope) * float64(time.Hour)))
-	return &WindowForecast{
+	forecast := &WindowForecast{
 		ComputedAt: now.UTC(), BurnRatePercentPerHour: slope, EstimatedExhaustionAt: estimated.UTC(),
 		ExhaustsBeforeReset: estimated.Before(resetsAt), SampleCount: len(samples), BasedOnHours: span.Hours(),
 		Source: "history",
-	}, nil
+	}
+	if resetsAt.After(now) && estimated.After(resetsAt) {
+		projected := math.Min(99, math.Max(0, math.Round(current+slope*resetsAt.Sub(now).Hours())))
+		forecast.ProjectedPercentAtReset = &projected
+	}
+	return forecast, nil
 }
