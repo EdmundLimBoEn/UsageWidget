@@ -314,3 +314,104 @@ func TestStoredInvalidDeviceTokenRejectedAtDeliveryWithoutDisclosure(t *testing.
 		t.Fatal("stored device tokens were changed")
 	}
 }
+
+func TestAPNSErrorOversizedResponse(t *testing.T) {
+	const limit = 4096
+	body := strings.NewReader(`{"reason":"Unregistered"}` + strings.Repeat(" ", limit*2))
+	client := &apnsClient{
+		key: testKey(t), host: "apns.test",
+		http: &http.Client{Transport: apnsRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 410, Body: io.NopCloser(body)}, nil
+		})},
+	}
+	initial := body.Len()
+	err := client.SendWidgetRefresh(context.Background(), "abcd")
+	if got := initial - body.Len(); got > limit+1 {
+		t.Errorf("read %d bytes, want at most %d", got, limit+1)
+	}
+	var apnsErr *APNSError
+	if !errors.As(err, &apnsErr) || apnsErr.Status != 410 || apnsErr.Reason != "unexpected HTTP status" || apnsErr.TerminalDeviceToken() {
+		t.Fatal("oversized response must use the safe status category")
+	}
+}
+
+func TestAPNSErrorMalformedAndUnknownResponsesStayOutOfLogs(t *testing.T) {
+	const marker = "synthetic-upstream-text"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"unknown reason", `{"reason":"` + marker + `"}`},
+		{"non-JSON", marker},
+		{"malformed JSON", `{"reason":"` + marker},
+		{"wrong reason type", `{"reason":123,"detail":"` + marker + `"}`},
+		{"partially decoded reason", `{"reason":123,"reason":"Unregistered","detail":"` + marker + `"}`},
+		{"trailing garbage", `{"reason":"Unregistered"}` + marker},
+		{"oversized", `{"reason":"` + marker + strings.Repeat("x", 8192) + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			client := &apnsClient{
+				key: testKey(t), host: "apns.test",
+				http: &http.Client{Transport: apnsRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					requests++
+					return &http.Response{StatusCode: 410, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				})},
+			}
+			store := openTestStore(t)
+			if err := store.UpsertDevice("phone", "", "abcd"); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(previous) })
+			result := NewPoller(store, nil, client, nil).dispatch(context.Background(), true)
+			if result.Delivery.WidgetRefresh.Failed != 1 || requests != 1 {
+				t.Fatal("expected one failed delivery without provider-token retry")
+			}
+			if !strings.Contains(logs.String(), "apns: status 410: unexpected HTTP status") || strings.Contains(logs.String(), marker) {
+				t.Fatal("expected safe status category without upstream text in logs")
+			}
+			device, found, err := store.GetDevice("phone")
+			if err != nil || !found || device.WidgetToken != "abcd" {
+				t.Fatal("unrecognized response must retain widget token")
+			}
+		})
+	}
+}
+
+func TestAPNSErrorRecognizedReasonsDriveWidgetCleanup(t *testing.T) {
+	for _, reason := range []string{"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "TooManyRequests", "ServiceUnavailable"} {
+		t.Run(reason, func(t *testing.T) {
+			client := &apnsClient{
+				key: testKey(t), host: "apns.test",
+				http: &http.Client{Transport: apnsRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"reason":"` + reason + `","detail":"synthetic-upstream-text"}`))}, nil
+				})},
+			}
+			store := openTestStore(t)
+			if err := store.UpsertDevice("phone", "1234", "abcd"); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(previous) })
+			result := NewPoller(store, nil, client, nil).dispatch(context.Background(), true)
+			if result.Delivery.WidgetRefresh.Failed != 1 {
+				t.Fatal("expected failed widget delivery")
+			}
+			want := ""
+			if reason == "TooManyRequests" || reason == "ServiceUnavailable" {
+				want = "abcd"
+			}
+			device, found, err := store.GetDevice("phone")
+			if err != nil || !found || device.WidgetToken != want || device.APNsToken != "1234" {
+				t.Fatal("unexpected token cleanup")
+			}
+			if !strings.Contains(logs.String(), "apns: status 400: "+reason) || strings.Contains(logs.String(), "synthetic-upstream-text") {
+				t.Fatal("expected recognized reason without extra upstream text")
+			}
+		})
+	}
+}
