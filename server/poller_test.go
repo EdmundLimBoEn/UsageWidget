@@ -243,15 +243,7 @@ func TestDispatchRefreshesWidgetWhenAlertPreparationFails(t *testing.T) {
 	store := openTestStore(t)
 	notifier := &recordingNotifier{}
 	poller := NewPoller(store, nil, notifier, nil)
-	if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.enqueueAlert(Event{Key: "pending"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec("UPDATE pending_alerts SET payload = ?", "{"); err != nil {
-		t.Fatal(err)
-	}
+	seedMalformedPendingAlert(t, store)
 	snapshot, err := Normalize([]byte(crossUsageBody), 5, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -275,5 +267,46 @@ func TestDispatchRefreshesWidgetWhenAlertPreparationFails(t *testing.T) {
 	if phase := result.WidgetPhase; phase.Status != DeliveryOK || phase.Detail != "" ||
 		phase.Count != (DeliveryCount{Attempted: 1, Succeeded: 1}) {
 		t.Fatalf("widget phase=%+v", phase)
+	}
+}
+
+func TestPollRefreshesWidgetWhenEventProcessingFails(t *testing.T) {
+	poller, store, _, _ := newPollerHarness(t)
+	notifier := &recordingNotifier{}
+	poller.notifier = notifier
+	seedMalformedPendingAlert(t, store)
+
+	result := poller.PollNow(context.Background())
+	if result.Success || !strings.Contains(result.Error, "malformed JSON") || !result.SnapshotChanged || result.Events != 0 {
+		t.Fatalf("expected changed snapshot and event processing error: %+v", result)
+	}
+	if len(notifier.alerts) != 0 || notifier.widgets != 1 {
+		t.Fatalf("alerts=%d widgets=%d", len(notifier.alerts), notifier.widgets)
+	}
+	if snapshot := latestSnap(t, store); snapshot.Stale || !snapshot.FetchedAt.Equal(result.PolledAt) || len(snapshot.Providers) != 1 {
+		t.Fatalf("expected saved snapshot: %+v", snapshot)
+	}
+	rec := doRequest(t, poller.api, http.MethodGet, "/v1/health", "x", nil)
+	var health healthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	got := health.WidgetDelivery
+	if rec.Code != http.StatusOK || got.Status != "ok" || got.Attempted != 1 ||
+		got.Succeeded != 1 || got.Failed != 0 || got.LastError != "" || got.LastAttemptAt == nil {
+		t.Fatalf("unexpected widget health: HTTP %d %+v", rec.Code, got)
+	}
+}
+
+func seedMalformedPendingAlert(t *testing.T, store *Store) {
+	t.Helper()
+	if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.enqueueAlert(Event{Key: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE pending_alerts SET payload = ?", "{"); err != nil {
+		t.Fatal(err)
 	}
 }
