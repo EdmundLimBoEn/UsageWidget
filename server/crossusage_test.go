@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCrossUsageClientFetch(t *testing.T) {
@@ -178,5 +179,37 @@ func TestCrossUsageRedactedDiagnosticsPreserveRetryClassification(t *testing.T) 
 				t.Fatal("expected only safe diagnostics")
 			}
 		})
+	}
+}
+
+func TestExplicitCommandPollDeadline(t *testing.T) {
+	t.Setenv(devinServiceKeyEnv, "")
+	binary := collectorScript(t, "printf '%s' '"+crossUsageBody+"'; if [ \"$1\" = wait ]; then sleep 30; fi")
+	client := &CrossUsageClient{Cmd: []string{binary, "complete"}}
+	store := openTestStore(t)
+	poller := NewPoller(store, client, noopNotifier{}, nil)
+
+	seed := poller.pollOnceUnlocked(context.Background())
+	if !seed.Success {
+		t.Fatalf("successful command did not poll: %+v", seed)
+	}
+	fresh := latestSnap(t, store)
+	if fresh.Stale || !fresh.FetchedAt.Equal(seed.PolledAt) {
+		t.Fatalf("successful command did not persist a fresh snapshot: %+v", fresh)
+	}
+
+	client.Cmd[1] = "wait"
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	result := poller.pollOnceUnlocked(ctx)
+	if ctx.Err() != context.DeadlineExceeded {
+		t.Fatalf("expected collection deadline, got %v", ctx.Err())
+	}
+	if result.Success || !result.retryable || result.Error != "crossusage: command failed" {
+		t.Errorf("deadline-canceled command reported unexpected result: %+v", result)
+	}
+	stale := latestSnap(t, store)
+	if !stale.Stale || !stale.FetchedAt.Equal(fresh.FetchedAt) {
+		t.Errorf("deadline-canceled command replaced the last fresh snapshot: %+v", stale)
 	}
 }
