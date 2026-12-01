@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -163,17 +162,11 @@ func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte
 func runCrossUsageCLI(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 240*time.Second)
 	defer cancel()
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, binary, args...)
-	configureCommandCancellation(cmd)
-	cmd.WaitDelay = 250 * time.Millisecond
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	stdout, stderr, runErr := runCollectorCommand(ctx, binary, args...)
 	if ctx.Err() != nil {
 		return nil, &crossUsageError{message: "crossusage: timeout running command", retryable: isRetryablePollError(ctx.Err())}
 	}
-	if stdout.Len() > collectorMaxResponseBytes {
+	if stdout.overflow {
 		return nil, fmt.Errorf("crossusage: response too large")
 	}
 	if body, ok := extractJSONDocument(stdout.Bytes()); ok {

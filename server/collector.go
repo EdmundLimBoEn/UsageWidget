@@ -60,20 +60,14 @@ func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, c.Binary, c.Args...)
-	configureCommandCancellation(cmd)
-	cmd.WaitDelay = 250 * time.Millisecond
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	stdout, stderr, runErr := runCollectorCommand(ctx, c.Binary, c.Args...)
 	if runErr != nil {
 		if ctx.Err() != nil {
 			http.Error(w, "collector timeout", http.StatusGatewayTimeout)
 			return
 		}
 	}
-	if stdout.Len() > collectorMaxResponseBytes {
+	if stdout.overflow {
 		http.Error(w, "collector response too large", http.StatusBadGateway)
 		return
 	}
@@ -87,6 +81,37 @@ func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCollectedJSON(w, attachDevinLimits(ctx, body))
+}
+
+// collectorOutput retains only the prefix and drains the rest so output limits
+// do not change command exit status or interfere with cancellation.
+type collectorOutput struct {
+	buffer   bytes.Buffer
+	overflow bool
+}
+
+func (b *collectorOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := collectorMaxResponseBytes - b.buffer.Len()
+	if n > remaining {
+		b.overflow = true
+		p = p[:remaining]
+	}
+	_, _ = b.buffer.Write(p)
+	return n, nil
+}
+
+func (b *collectorOutput) Bytes() []byte  { return b.buffer.Bytes() }
+func (b *collectorOutput) String() string { return b.buffer.String() }
+
+func runCollectorCommand(ctx context.Context, binary string, args ...string) (stdout, stderr collectorOutput, err error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	configureCommandCancellation(cmd)
+	cmd.WaitDelay = 250 * time.Millisecond
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	return
 }
 
 func writeCollectedJSON(w http.ResponseWriter, body []byte) {

@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,5 +147,91 @@ func TestCollectorRedactsCommandDiagnostics(t *testing.T) {
 				t.Fatal("expected only the safe failure category")
 			}
 		})
+	}
+}
+
+func TestCollectorCommandRetainsOnlyBoundedStreams(t *testing.T) {
+	const stdoutTail = "dummy-stdout-past-bound"
+	const stderrTail = "dummy-stderr-past-bound"
+	binary := collectorScript(t, fmt.Sprintf(
+		"exec 3>&2; dd if=/dev/zero bs=1024 count=%d 2>/dev/null; printf '%s'; dd if=/dev/zero bs=1024 count=%d 2>/dev/null >&3; printf '%s' >&3",
+		collectorMaxResponseBytes/1024, stdoutTail, collectorMaxResponseBytes/1024, stderrTail))
+	stdout, stderr, err := runCollectorCommand(context.Background(), binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range []struct {
+		name   string
+		output collectorOutput
+		tail   string
+	}{
+		{"stdout", stdout, stdoutTail},
+		{"stderr", stderr, stderrTail},
+	} {
+		t.Run(stream.name, func(t *testing.T) {
+			retained := stream.output.Bytes()
+			if !stream.output.overflow || len(retained) != collectorMaxResponseBytes {
+				t.Fatalf("expected overflow and exactly %d retained bytes, got %d", collectorMaxResponseBytes, len(retained))
+			}
+			if bytes.Contains(retained[:cap(retained)], []byte(stream.tail)) {
+				t.Fatal("output past the bound was retained")
+			}
+		})
+	}
+}
+
+func TestCollectorOversizedCommandsKeepDiagnosticsRedacted(t *testing.T) {
+	const tail = "dummy-past-bound-marker"
+	for _, tc := range []struct {
+		name, script, want string
+		args               []string
+		status             int
+	}{
+		{"stdout", "printf '{}'; dd if=/dev/zero bs=1024 count=%d 2>/dev/null; printf '%s'", "collector response too large", []string{"probe"}, http.StatusBadGateway},
+		{"stderr", "exec 3>&2; printf 'rate limited' >&2; dd if=/dev/zero bs=1024 count=%d 2>/dev/null >&3; printf '%s' >&2; exit 1", "collector rate limited", []string{"probe"}, http.StatusServiceUnavailable},
+		{"catalog stdout", "printf '{}'; dd if=/dev/zero bs=1024 count=%d 2>/dev/null; printf '%s'", "crossusage: response too large", nil, http.StatusServiceUnavailable},
+		{"catalog stderr", "exec 3>&2; printf 'unknown plugin' >&2; dd if=/dev/zero bs=1024 count=%d 2>/dev/null >&3; printf '%s' >&2; exit 1", "crossusage: unknown plugin", nil, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(previous)
+			binary := collectorScript(t, fmt.Sprintf(tc.script, collectorMaxResponseBytes/1024, tail))
+			rec := httptest.NewRecorder()
+			NewCollectorWithArgs(binary, tc.args).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
+			if rec.Code != tc.status || strings.TrimSpace(rec.Body.String()) != tc.want {
+				t.Fatalf("expected status %d and category %q, got status %d", tc.status, tc.want, rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), tail) || strings.Contains(logs.String(), tail) {
+				t.Fatal("discarded output leaked into response or log")
+			}
+		})
+	}
+}
+
+func TestCollectorCommandAcceptsExactOutputBound(t *testing.T) {
+	binary := collectorScript(t, fmt.Sprintf("dd if=/dev/zero bs=1024 count=%d 2>/dev/null", collectorMaxResponseBytes/1024))
+	stdout, stderr, err := runCollectorCommand(context.Background(), binary)
+	if err != nil || stdout.overflow || len(stdout.Bytes()) != collectorMaxResponseBytes || stderr.overflow || len(stderr.Bytes()) != 0 {
+		t.Fatal("exactly bounded output must not be treated as oversized")
+	}
+}
+
+func TestDirectCollectionDiscardsOversizedDiagnostics(t *testing.T) {
+	const tail = "dummy-direct-past-bound"
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	binary := collectorScript(t, fmt.Sprintf("exec 3>&2; printf 'connection timeout' >&2; dd if=/dev/zero bs=1024 count=%d 2>/dev/null >&3; printf '%s' >&2; exit 1", collectorMaxResponseBytes/1024, tail))
+	client := NewCrossUsageBinaryClient(binary)
+	client.Cmd = append(client.Cmd, "probe")
+	_, err := client.Fetch(context.Background())
+	if err == nil || err.Error() != "crossusage: command failed" || !isRetryablePollError(err) {
+		t.Fatal("expected redacted retryable failure")
+	}
+	if !strings.Contains(logs.String(), "crossusage: command failed") || strings.Contains(logs.String(), tail) {
+		t.Fatal("expected only safe diagnostics in log")
 	}
 }
