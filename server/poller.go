@@ -231,6 +231,12 @@ func (p *Poller) pollOnceUnlocked(ctx context.Context) (result PollResult) {
 	if err != nil {
 		log.Printf("poller: process events: %v", err)
 		result.Error = err.Error()
+		if changed {
+			delivery := p.dispatchPhases(ctx, changed, false)
+			if p.api != nil {
+				p.api.RecordWidgetDelivery(delivery.WidgetPhase)
+			}
+		}
 		return result
 	}
 
@@ -307,6 +313,10 @@ type dispatchResult struct {
 }
 
 func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
+	return p.dispatchPhases(ctx, changed, true)
+}
+
+func (p *Poller) dispatchPhases(ctx context.Context, changed, alertsReady bool) dispatchResult {
 	result := dispatchResult{Status: DeliverySkipped, WidgetPhase: widgetDeliveryPhase{Status: DeliverySkipped}}
 	if status, ok := p.notifier.(notifierStatus); ok && !status.Enabled() {
 		result.Detail = "APNs disabled"
@@ -323,7 +333,9 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 		return result
 	}
 
-	p.dispatchAlerts(ctx, changed, &result)
+	if alertsReady {
+		p.dispatchAlerts(ctx, changed, &result)
+	}
 
 	remainingWidgets := 0
 	if changed {
