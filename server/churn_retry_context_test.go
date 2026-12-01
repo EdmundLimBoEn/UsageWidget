@@ -100,12 +100,12 @@ func TestRegistrationPreservesTokenRotatedBeforeUpsert(t *testing.T) {
 			if err != nil || !found || got.APNsToken != wantAlert || got.WidgetToken != wantWidget {
 				t.Fatalf("lost token rotation: %+v, %v", got, err)
 			}
-			var response deviceResponse
+			var response map[string]json.RawMessage
 			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 				t.Fatal(err)
 			}
-			if response.APNsToken != wantAlert || response.WidgetToken != wantWidget {
-				t.Fatalf("stale registration response: %+v", response)
+			if len(response) != 1 || string(response["deviceID"]) != `"phone"` {
+				t.Fatal("registration acknowledgement must contain only deviceID")
 			}
 		})
 	}
