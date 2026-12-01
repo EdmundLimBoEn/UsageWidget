@@ -464,3 +464,53 @@ func TestForecastExcludesFutureSamplesAfterClockRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestForecastRebuildsHistoryAfterClockRollbackAtRetentionCap(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	reset := base.Add(48 * time.Hour)
+	for i := 0; i < 500; i++ {
+		at := base.Add(24*time.Hour + time.Duration(i)*time.Second)
+		if _, err := store.db.Exec("INSERT INTO window_samples(provider_id, window_id, reset_epoch, sampled_at, used_percent) VALUES(?,?,?,?,?)",
+			"codex", "codex.primary", reset.Format(time.RFC3339), at.Format(time.RFC3339Nano), 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, used := range []float64{10, 11, 12} {
+		snap := Snapshot{
+			FetchedAt: base.Add(time.Duration(i) * 30 * time.Minute),
+			Providers: []Provider{{ID: "codex", Windows: []Window{{
+				ID: "codex.primary", UsedPercent: used, RemainingPercent: 100 - used, ResetsAt: &reset,
+			}}}},
+		}
+		if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 500 {
+			t.Fatalf("write %d: retained %d samples, want 500", i+1, count)
+		}
+		for j := 0; j <= i; j++ {
+			at := base.Add(time.Duration(j) * 30 * time.Minute)
+			if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples WHERE sampled_at=?", at.Format(time.RFC3339Nano)).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 {
+				t.Errorf("write %d: sample %s retained %d times, want 1", i+1, at, count)
+			}
+		}
+		if i == 2 {
+			f := snap.Providers[0].Windows[0].Forecast
+			if f == nil || f.Source != "history" || f.SampleCount != 3 {
+				t.Fatalf("expected history forecast with three samples, got %+v", f)
+			}
+		}
+	}
+}
