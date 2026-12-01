@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"sort"
 	"time"
 )
 
@@ -26,7 +27,7 @@ type usageSample struct {
 }
 
 func forecastWindowTx(tx *sql.Tx, windowID, epoch string, resetsAt time.Time, current float64, now time.Time) (*WindowForecast, error) {
-	rows, err := tx.Query(`SELECT sampled_at, used_percent FROM window_samples WHERE window_id=? AND reset_epoch=? AND sampled_at>=? ORDER BY sampled_at,id`, windowID, epoch, now.Add(-24*time.Hour).UTC().Format(time.RFC3339Nano))
+	rows, err := tx.Query(`SELECT sampled_at, used_percent FROM window_samples WHERE window_id=? AND reset_epoch=? AND sampled_at>=? ORDER BY id`, windowID, epoch, now.Add(-24*time.Hour).UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, fmt.Errorf("store: query forecast samples: %w", err)
 	}
@@ -42,15 +43,23 @@ func forecastWindowTx(tx *sql.Tx, windowID, epoch string, resetsAt time.Time, cu
 		if err != nil {
 			return nil, fmt.Errorf("store: parse forecast sample: %w", err)
 		}
-		// Only the current monotonic segment is predictive after an observed reset.
-		if len(samples) > 0 && used < samples[len(samples)-1].used {
-			samples = samples[:0]
-		}
 		samples = append(samples, usageSample{at: at, used: used})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// RFC3339Nano text order can put fractional seconds before whole seconds.
+	sort.SliceStable(samples, func(i, j int) bool {
+		return samples[i].at.Before(samples[j].at)
+	})
+	// Only the current monotonic segment is predictive after an observed reset.
+	start := 0
+	for i := 1; i < len(samples); i++ {
+		if samples[i].used < samples[i-1].used {
+			start = i
+		}
+	}
+	samples = samples[start:]
 	if len(samples) < 3 {
 		return nil, nil
 	}

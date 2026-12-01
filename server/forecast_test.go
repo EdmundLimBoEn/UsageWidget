@@ -327,3 +327,65 @@ func TestSaveSnapshotWithForecastsHistoryPercentAtReset(t *testing.T) {
 		})
 	}
 }
+
+func TestForecastFractionalSecondHistory(t *testing.T) {
+	reset := time.Date(2026, 7, 19, 5, 0, 0, 0, time.UTC)
+	base := reset.Add(-5*time.Hour + time.Minute)
+	for _, tc := range []struct {
+		name   string
+		fourth float64
+		source string
+		count  int
+	}{
+		{"increasing", 13, "history", 4},
+		{"decreasing", 5, "pace", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := OpenStore(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			save := func(at time.Time, used float64) *WindowForecast {
+				t.Helper()
+				snap := Snapshot{
+					FetchedAt: at,
+					Providers: []Provider{{ID: "codex", Windows: []Window{{
+						ID: "codex.primary", WindowLabel: "5h", UsedPercent: used,
+						RemainingPercent: 100 - used, ResetsAt: &reset,
+					}}}},
+				}
+				if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+					t.Fatal(err)
+				}
+				_, payload, ok, err := store.LatestSnapshot()
+				if err != nil || !ok {
+					t.Fatalf("latest: %v %v", ok, err)
+				}
+				var got Snapshot
+				if err := json.Unmarshal(payload, &got); err != nil {
+					t.Fatal(err)
+				}
+				return got.Providers[0].Windows[0].Forecast
+			}
+			save(base, 10)
+			save(base.Add(15*time.Minute), 11)
+			f := save(base.Add(30*time.Minute), 12)
+			if f == nil || f.Source != "history" || f.SampleCount != 3 || f.ExhaustsBeforeReset {
+				t.Fatalf("expected initial history forecast, got %+v", f)
+			}
+			fourthAt := base.Add(30*time.Minute + 500*time.Millisecond)
+			f = save(fourthAt, tc.fourth)
+			if f == nil || f.Source != tc.source || f.SampleCount != tc.count || f.ExhaustsBeforeReset {
+				t.Fatalf("expected %s with %d samples and no exhaustion warning, got %+v", tc.source, tc.count, f)
+			}
+			if tc.name == "decreasing" {
+				save(fourthAt.Add(15*time.Minute), 6)
+				f = save(fourthAt.Add(30*time.Minute), 7)
+				if f == nil || f.Source != "history" || f.SampleCount != 3 || f.ExhaustsBeforeReset {
+					t.Fatalf("expected history from only the new segment, got %+v", f)
+				}
+			}
+		})
+	}
+}
