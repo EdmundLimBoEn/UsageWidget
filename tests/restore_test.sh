@@ -218,19 +218,47 @@ for path_style in plain double single relative escaped unset empty; do
   command tar -xOzf "$RESTORE_FILE" ./usagewidget.db >"$TEST_DIR/extracted.db"
   [[ $(rows "$TEST_DIR/extracted.db") == configured ]]
 
-  # Restore must use the archived environment even when the current one differs.
-  printf 'DB_PATH="%s/current database.db"\n' "$TEST_DIR" >"$ENV_FILE"
-  database "$TEST_DIR/current database.db" current
+  # Restore keeps the receiving database destination when the paths match.
   database "$configured_db" changed
   (do_restore) >"$TEST_DIR/output" 2>&1
   [[ $(rows "$configured_db") == configured ]]
-  [[ $(rows "$TEST_DIR/current database.db") == current ]]
   cmp "$TEST_DIR/expected-env" "$ENV_FILE"
   if [[ $configured_db != "$DATA_DIR/usagewidget.db" ]]; then
     [[ $(rows "$DATA_DIR/usagewidget.db") == obsolete ]]
   fi
 done
 
+# A backup from a different installation must not change either data directory.
+receiving_data="$TEST_DIR/receiving-data"
+other_data="$TEST_DIR/other-data"
+mkdir -p "$receiving_data" "$other_data"
+for dir in "$receiving_data" "$other_data"; do
+  database "$dir/usagewidget.db" existing
+  for suffix in -wal -shm -journal; do
+    printf 'sidecar fixture %s\n' "$suffix" >"$dir/usagewidget.db$suffix"
+  done
+done
+printf 'DB_PATH="%s/usagewidget.db"\n' "$receiving_data" >"$ENV_FILE"
+cp "$ENV_FILE" "$TEST_DIR/expected-env"
+mkdir "$TEST_DIR/different-installation"
+database "$TEST_DIR/different-installation/usagewidget.db" backup
+printf 'DB_PATH="%s/usagewidget.db"\n' "$other_data" >"$TEST_DIR/different-installation/env"
+RESTORE_FILE="$TEST_DIR/different-installation.tar.gz"
+tar -czf "$RESTORE_FILE" -C "$TEST_DIR/different-installation" .
+cp -a "$receiving_data" "$TEST_DIR/receiving-before"
+cp -a "$other_data" "$TEST_DIR/other-before"
+: >"$OPERATIONS"
+restore_result
+[[ $result != 0 ]]
+grep -Fq 'backup database path does not match receiving installation' "$TEST_DIR/output"
+! grep -Eq '^(systemctl|install) ' "$OPERATIONS"
+diff -r "$TEST_DIR/receiving-before" "$receiving_data"
+diff -r "$TEST_DIR/other-before" "$other_data"
+cmp "$TEST_DIR/expected-env" "$ENV_FILE"
+[[ $(cat "$RUNNING") == running ]]
+
+# The database-only restore uses the receiving custom destination.
+database "$TEST_DIR/current database.db" current
 # Archives without an environment retain the current configured destination.
 printf 'DB_PATH="%s/current database.db"\n' "$TEST_DIR" >"$ENV_FILE"
 RESTORE_FILE="$TEST_DIR/database-only.tar.gz"
