@@ -124,7 +124,7 @@ func (c *apnsClient) push(ctx context.Context, deviceToken, pushType, topic, pri
 	err = c.pushWithToken(ctx, deviceToken, pushType, topic, priority, body, tok)
 	var apnsErr *APNSError
 	if errors.As(err, &apnsErr) && apnsErr.Reason == "InvalidProviderToken" {
-		c.invalidateProviderToken()
+		c.invalidateProviderToken(tok)
 		tok, tokenErr := c.providerToken()
 		if tokenErr != nil {
 			return tokenErr
@@ -185,9 +185,12 @@ func apnsErrorReason(body io.Reader) string {
 	}
 }
 
-func (c *apnsClient) invalidateProviderToken() {
+func (c *apnsClient) invalidateProviderToken(rejectedToken string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.token != rejectedToken {
+		return
+	}
 	c.token = ""
 	c.issuedAt = time.Time{}
 }
