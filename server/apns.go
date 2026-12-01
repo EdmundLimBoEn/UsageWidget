@@ -155,17 +155,33 @@ func (c *apnsClient) pushWithToken(ctx context.Context, deviceToken, pushType, t
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		var payload struct {
-			Reason string `json:"reason"`
-		}
-		_ = json.Unmarshal(respBody, &payload)
-		if payload.Reason == "" {
-			payload.Reason = truncateDiagnostic(string(respBody), 120)
-		}
-		return &APNSError{Status: resp.StatusCode, Reason: payload.Reason}
+		return &APNSError{Status: resp.StatusCode, Reason: apnsErrorReason(resp.Body)}
 	}
 	return nil
+}
+
+const apnsMaxErrorBodyBytes = 4096
+
+func apnsErrorReason(body io.Reader) string {
+	const unknown = "unexpected HTTP status"
+	data, err := io.ReadAll(io.LimitReader(body, apnsMaxErrorBodyBytes+1))
+	if err != nil || len(data) > apnsMaxErrorBodyBytes {
+		return unknown
+	}
+	var payload struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return unknown
+	}
+	// Only retain known categories; response text can contain sensitive data.
+	switch payload.Reason {
+	case "InvalidProviderToken", "BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic",
+		"TooManyRequests", "ServiceUnavailable":
+		return payload.Reason
+	default:
+		return unknown
+	}
 }
 
 func (c *apnsClient) invalidateProviderToken() {
