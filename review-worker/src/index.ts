@@ -212,12 +212,7 @@ export default {
           return jsonResponse(400, { error: `${key} is too long` });
         }
       }
-      const asString = (value: unknown): string => (typeof value === "string" ? value : "");
-      return jsonResponse(200, {
-        deviceID: record.deviceID,
-        apnsToken: asString(record.apnsToken),
-        widgetToken: asString(record.widgetToken),
-      });
+      return jsonResponse(200, { deviceID: record.deviceID });
     }
     if (method === "POST" && path === "/v1/poll") {
       return jsonResponse(200, reviewPoll(now));
