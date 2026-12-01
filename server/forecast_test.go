@@ -231,7 +231,7 @@ func TestSaveSnapshotWithForecastsPaceBeyondDurationRange(t *testing.T) {
 func TestForecastOnPaceAtReset(t *testing.T) {
 	now := time.Date(2026, 7, 19, 2, 30, 0, 0, time.UTC)
 	reset := now.Add(150 * time.Minute)
-	check := func(t *testing.T, f *WindowForecast, source string) {
+	check := func(t *testing.T, f *WindowForecast, source string, now time.Time) {
 		t.Helper()
 		if f == nil || f.Source != source || f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(reset) {
 			t.Fatalf("expected %s exhaustion exactly at reset, got %+v", source, f)
@@ -239,13 +239,25 @@ func TestForecastOnPaceAtReset(t *testing.T) {
 		if f.ProjectedPercentAtReset != nil {
 			t.Errorf("exact-reset forecast should not carry a projected percent: %v", *f.ProjectedPercentAtReset)
 		}
-		if want := "resets 2h 30m · on track until reset"; f.Annotation != want {
+		if want := "resets " + formatDurationShort(reset.Sub(now)) + " · on track until reset"; f.Annotation != want {
 			t.Errorf("annotation=%q, want %q", f.Annotation, want)
 		}
 	}
 
 	t.Run("pace", func(t *testing.T) {
-		check(t, paceProjection(50, reset, "5h", now), "pace")
+		for percent := 1; percent < 100; percent++ {
+			t.Run(fmt.Sprintf("%d%%", percent), func(t *testing.T) {
+				now := reset.Add(-time.Duration(100-percent) * 3 * time.Minute)
+				check(t, paceProjection(float64(percent), reset, "5h", now), "pace", now)
+			})
+		}
+	})
+
+	t.Run("genuinely early pace", func(t *testing.T) {
+		f := paceProjection(60, reset, "5h", now)
+		if f == nil || !f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(now.Add(100*time.Minute)) {
+			t.Fatalf("expected early exhaustion at 04:10, got %+v", f)
+		}
 	})
 
 	t.Run("history", func(t *testing.T) {
@@ -266,7 +278,7 @@ func TestForecastOnPaceAtReset(t *testing.T) {
 				t.Fatal(err)
 			}
 			if i == 2 {
-				check(t, snap.Providers[0].Windows[0].Forecast, "history")
+				check(t, snap.Providers[0].Windows[0].Forecast, "history", now)
 			}
 		}
 	})

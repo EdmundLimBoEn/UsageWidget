@@ -38,7 +38,8 @@ func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string,
 					forecast.BurnRatePercentPerHour = pctPerMinute * 60
 					forecast.BasedOnHours = elapsed.Hours()
 					remainingPct := 100 - usedPercent
-					nanosTo100 := float64(elapsed) * (remainingPct / usedPercent)
+					// Multiply before dividing to avoid rounding the ratio before scaling to nanoseconds.
+					nanosTo100 := float64(elapsed) * remainingPct / usedPercent
 					if nanosTo100 > 0 {
 						// float64(math.MaxInt64) rounds up to 2^63, so the bound is exclusive.
 						representable := nanosTo100 < float64(math.MaxInt64)
