@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -194,5 +195,56 @@ func TestNormalizeProviderScopedStale(t *testing.T) {
 	}
 	if snapshot.Stale {
 		t.Fatal("provider stale must not change snapshot stale semantics")
+	}
+}
+
+func TestNormalizeExplicitPercentLimit(t *testing.T) {
+	now := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	engine := NewEventEngine(openTestStore(t))
+	for _, tc := range []struct {
+		used, limit int
+		wantUsed    float64
+	}{
+		{0, 100, 0},
+		{1, 100, 1},
+		{1, 1, 100},
+	} {
+		body := fmt.Sprintf(`[{"providerId":"codex","displayName":"Codex","lines":[{"type":"progress","label":"Session","used":%d,"limit":%d,"format":{"kind":"percent"}}]}]`, tc.used, tc.limit)
+		snap, err := Normalize([]byte(body), 5, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Providers) != 1 || len(snap.Providers[0].Windows) != 1 {
+			t.Fatalf("expected one window, got %+v", snap.Providers)
+		}
+		w := snap.Providers[0].Windows[0]
+		if w.UsedPercent != tc.wantUsed || w.RemainingPercent != 100-tc.wantUsed {
+			t.Errorf("used=%d limit=%d: got %v%% used and %v%% remaining, want %v%% and %v%%", tc.used, tc.limit, w.UsedPercent, w.RemainingPercent, tc.wantUsed, 100-tc.wantUsed)
+		}
+		if tc.limit == 100 {
+			events, err := engine.Process(snap, testSettings(), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 0 {
+				t.Errorf("used=%d limit=%d: unexpected events: %+v", tc.used, tc.limit, events)
+			}
+		}
+		now = now.Add(5 * time.Minute)
+	}
+}
+
+func TestNormalizeUtilizationTakesPrecedenceOverExplicitLimit(t *testing.T) {
+	body := []byte(`{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","used":1,"limit":100,"utilization":0.25}}}}}`)
+	snap, err := Normalize(body, 5, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Providers) != 1 || len(snap.Providers[0].Windows) != 1 {
+		t.Fatalf("expected one window, got %+v", snap.Providers)
+	}
+	w := snap.Providers[0].Windows[0]
+	if w.UsedPercent != 25 || w.RemainingPercent != 75 {
+		t.Fatalf("expected utilization precedence, got %v%% used and %v%% remaining", w.UsedPercent, w.RemainingPercent)
 	}
 }
