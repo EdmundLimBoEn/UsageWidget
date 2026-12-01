@@ -305,7 +305,7 @@ func TestStoreRetainsBoundedPollHistory(t *testing.T) {
 
 func TestStoreWindowStateRoundTrip(t *testing.T) {
 	s := openTestStore(t)
-	resetsAt := time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC)
+	resetsAt := time.Date(2026, 7, 21, 0, 0, 0, 750123456, time.UTC)
 	credits := 2
 
 	ws := WindowState{

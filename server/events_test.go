@@ -147,6 +147,41 @@ func TestEarlyAndDangerSamePoll(t *testing.T) {
 	}
 }
 
+func TestUnchangedFractionalResetDoesNotEmitReset(t *testing.T) {
+	s := openTestStore(t)
+	e := NewEventEngine(s)
+	reset := time.Date(2026, 7, 21, 12, 0, 0, 750000000, time.UTC)
+	before := time.Date(2026, 7, 21, 11, 59, 59, 0, time.UTC)
+	after := time.Date(2026, 7, 21, 12, 0, 1, 0, time.UTC)
+	nextReset := reset.Add(5 * time.Hour)
+
+	for _, poll := range []struct {
+		name      string
+		now       time.Time
+		reset     time.Time
+		wantReset bool
+	}{
+		{"baseline", before, reset, false},
+		{"unchanged", after, reset, false},
+		{"next window", after.Add(time.Second), nextReset, true},
+	} {
+		t.Run(poll.name, func(t *testing.T) {
+			snap := oneWindowSnap("codex", "Codex", "primary", "5h limit", 42, &poll.reset, poll.now)
+			evs, err := e.Process(snap, testSettings(), poll.now)
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if poll.wantReset {
+				if len(evs) != 1 || evs[0].Type != "reset" {
+					t.Fatalf("expected exactly one reset event, got %+v", evs)
+				}
+			} else if len(evs) != 0 {
+				t.Fatalf("expected no events, got %+v", evs)
+			}
+		})
+	}
+}
+
 func TestResetCycleFiresOnceAndDedupAcrossRestart(t *testing.T) {
 	s := openTestStore(t)
 	now := time.Now().UTC()

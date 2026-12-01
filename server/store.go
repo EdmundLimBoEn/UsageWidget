@@ -818,7 +818,7 @@ func setWindowState(db interface {
 }, ws WindowState) error {
 	var resetsAtStr any
 	if ws.ResetsAt != nil {
-		resetsAtStr = ws.ResetsAt.Format(time.RFC3339)
+		resetsAtStr = ws.ResetsAt.Format(time.RFC3339Nano)
 	}
 	var creditsAvailable any
 	if ws.CreditsAvailable != nil {
