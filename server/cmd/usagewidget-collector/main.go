@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,7 +44,7 @@ func main() {
 	defer stop()
 
 	servers := make([]*http.Server, 0, 2)
-	errCh := make(chan error, 2)
+	listeners := make([]net.Listener, 0, 2)
 
 	if socketPath != "" {
 		listener, err := listenCollectorSocket(socketPath)
@@ -54,36 +55,65 @@ func main() {
 		if err := os.Chmod(socketPath, 0660); err != nil {
 			log.Fatalf("chmod socket: %v", err)
 		}
-		srv := newCollectorHTTPServer(handler)
+		srv := newCollectorHTTPServer(ctx, handler)
 		servers = append(servers, srv)
-		go func() {
-			log.Printf("collector listening on %s", socketPath)
-			errCh <- srv.Serve(listener)
-		}()
+		listeners = append(listeners, listener)
+		log.Printf("collector listening on %s", socketPath)
 	}
 	if httpAddr != "" {
-		srv := newCollectorHTTPServer(handler)
-		srv.Addr = httpAddr
+		srv := newCollectorHTTPServer(ctx, handler)
+		listener, err := net.Listen("tcp", httpAddr)
+		if err != nil {
+			log.Fatalf("listen %s: %v", httpAddr, err)
+		}
+		defer listener.Close()
 		servers = append(servers, srv)
+		listeners = append(listeners, listener)
+		log.Printf("collector listening on http://%s", httpAddr)
+	}
+
+	if err := serveCollector(ctx, stop, servers, listeners); err != nil {
+		log.Fatalf("serve: %v", err)
+	}
+}
+
+func serveCollector(ctx context.Context, stop context.CancelFunc, servers []*http.Server, listeners []net.Listener) error {
+	errCh := make(chan error, len(servers))
+	for i, srv := range servers {
 		go func() {
-			log.Printf("collector listening on http://%s", httpAddr)
-			errCh <- srv.ListenAndServe()
+			errCh <- srv.Serve(listeners[i])
 		}()
 	}
 
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		for _, srv := range servers {
-			_ = srv.Shutdown(shutdownCtx)
-		}
-	}()
-
-	err := <-errCh
-	if err != nil && err != http.ErrServerClosed {
-		log.Fatalf("serve: %v", err)
+	var serveErr error
+	remaining := len(servers)
+	select {
+	case <-ctx.Done():
+	case serveErr = <-errCh:
+		remaining--
 	}
+	stop()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var shutdownWG sync.WaitGroup
+	for _, srv := range servers {
+		shutdownWG.Go(func() {
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				log.Printf("collector shutdown: %v", err)
+			}
+		})
+	}
+	shutdownWG.Wait()
+	for range remaining {
+		if err := <-errCh; err != nil && err != http.ErrServerClosed {
+			serveErr = err
+		}
+	}
+	if serveErr == http.ErrServerClosed {
+		return nil
+	}
+	return serveErr
 }
 
 func listenCollectorSocket(path string) (net.Listener, error) {
@@ -121,9 +151,10 @@ func listenCollectorSocket(path string) (net.Listener, error) {
 	return net.Listen("unix", path)
 }
 
-func newCollectorHTTPServer(handler http.Handler) *http.Server {
+func newCollectorHTTPServer(ctx context.Context, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      250 * time.Second,

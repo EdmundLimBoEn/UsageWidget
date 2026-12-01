@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"usagewidget/server"
 )
 
 func TestCollectorHTTPAddress(t *testing.T) {
@@ -109,4 +114,125 @@ func collectorSocketTestPath(t *testing.T) string {
 		t.Skip("requires Unix filesystem socket semantics")
 	}
 	return filepath.Join(t.TempDir(), "collector.sock")
+}
+
+func TestCollectorShutdownJoinsBothListeners(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+
+	unix, err := net.Listen("unix", collectorSocketTestPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close()
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+
+	marker := filepath.Join(t.TempDir(), "started")
+	binary := filepath.Join(t.TempDir(), "blocked-collector")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\ntouch \"$1\"\nexec sleep 60\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	collection := server.NewCollectorWithArgs(binary, []string{marker}).Handler()
+	started := make(chan struct{}, 2)
+	canceled := make(chan struct{}, 2)
+	release := make(chan struct{})
+	defer close(release)
+	finish := make(chan struct{}, 2)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		collection.ServeHTTP(w, r)
+		if r.Context().Err() == context.Canceled {
+			canceled <- struct{}{}
+		}
+		// Simulate collection cleanup after cancellation.
+		<-release
+		finish <- struct{}{}
+	})
+	servers := []*http.Server{newCollectorHTTPServer(ctx, handler), newCollectorHTTPServer(ctx, handler)}
+	done := make(chan error, 1)
+	go func() {
+		done <- serveCollector(ctx, stop, servers, []net.Listener{unix, tcp})
+	}()
+
+	var conns []net.Conn
+	for _, listener := range []net.Listener{unix, tcp} {
+		conn, err := net.Dial(listener.Addr().Network(), listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conns = append(conns, conn)
+		if _, err := conn.Write([]byte("GET /usage HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("collection did not start")
+		}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("collection command did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	stop()
+	for range 2 {
+		select {
+		case <-canceled:
+		case <-time.After(time.Second):
+			t.Fatal("collector lifetime did not cancel request")
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("collector returned while collection cleanup was blocked: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Release both handlers without disconnecting the clients.
+	release <- struct{}{}
+	select {
+	case err := <-done:
+		t.Fatalf("collector returned while second collection cleanup was blocked: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("collector did not return after both collections finished")
+	}
+	for _, conn := range conns {
+		if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusGatewayTimeout {
+			t.Fatalf("expected canceled collection to return 504, got %d", resp.StatusCode)
+		}
+	}
+	if len(finish) != 2 {
+		t.Fatal("collector returned before both collections finished")
+	}
 }
