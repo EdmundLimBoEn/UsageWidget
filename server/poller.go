@@ -285,7 +285,9 @@ func (p *Poller) preserveLastKnownProviderUsage(snapshot *Snapshot) {
 			continue
 		}
 		current.Windows = prior.Windows
-		current.Credits = prior.Credits
+		if current.Credits == nil {
+			current.Credits = prior.Credits
+		}
 		current.Stale = true
 		current.Error = ""
 	}
