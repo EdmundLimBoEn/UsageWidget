@@ -401,3 +401,31 @@ func TestForecastFractionalSecondHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestForecastFractionalSecondCutoff(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	for i, at := range []time.Time{now.Add(-24*time.Hour + 500*time.Millisecond), now.Add(-30 * time.Minute), now} {
+		snap := Snapshot{
+			FetchedAt: at,
+			Providers: []Provider{{ID: "codex", Windows: []Window{{
+				ID: "codex.weekly", WindowLabel: "7d", UsedPercent: float64(10 + i),
+				RemainingPercent: float64(90 - i), ResetsAt: &reset,
+			}}}},
+		}
+		if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			f := snap.Providers[0].Windows[0].Forecast
+			if f == nil || f.Source != "history" || f.SampleCount != 3 {
+				t.Fatalf("expected all three samples in history, got %+v", f)
+			}
+		}
+	}
+}

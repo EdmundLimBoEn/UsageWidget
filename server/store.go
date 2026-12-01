@@ -98,6 +98,11 @@ CREATE TABLE IF NOT EXISTS device_test_results (
 );
 `
 
+// Stored sample timestamps are UTC RFC3339Nano. Pad fractional seconds to
+// nine digits before comparing, including legacy rows with no fractional part.
+const windowSampleTimeKey = "(substr(sampled_at,1,19) || '.' || substr(rtrim(substr(sampled_at,21),'Z') || '000000000',1,9))"
+const windowSampleTimeLayout = "2006-01-02T15:04:05.000000000"
+
 const CurrentSchemaVersion = 3
 
 var defaultSettings = map[string]string{
@@ -470,8 +475,8 @@ func (s *Store) SaveSnapshotWithForecasts(snap *Snapshot) error {
 				}
 			}
 		}
-		cutoff := snap.FetchedAt.Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
-		if _, err := tx.Exec(`DELETE FROM window_samples WHERE sampled_at < ?`, cutoff); err != nil {
+		cutoff := snap.FetchedAt.Add(-7 * 24 * time.Hour).UTC().Format(windowSampleTimeLayout)
+		if _, err := tx.Exec(`DELETE FROM window_samples WHERE `+windowSampleTimeKey+` < ?`, cutoff); err != nil {
 			return fmt.Errorf("store: prune window samples: %w", err)
 		}
 	}
