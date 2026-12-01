@@ -81,18 +81,15 @@ func (c *CrossUsageClient) fetchCmd(ctx context.Context) ([]byte, error) {
 	defer cancel()
 
 	stdout, stderr, err := runCollectorCommand(ctx, c.Cmd[0], c.Cmd[1:]...)
+	if ctx.Err() != nil {
+		return nil, c.failure("command failed", stderr.String(), ctx.Err())
+	}
 	if stdout.overflow {
-		if ctx.Err() != nil {
-			return nil, c.failure("command failed", stderr.String(), ctx.Err())
-		}
 		return nil, fmt.Errorf("crossusage: response too large")
 	}
 	if err != nil {
 		if body, ok := extractJSONDocument(stdout.Bytes()); ok {
 			return attachDevinLimits(ctx, body), nil
-		}
-		if ctx.Err() != nil {
-			err = ctx.Err()
 		}
 		return nil, c.failure("command failed", stderr.String(), err)
 	}
