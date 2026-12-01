@@ -581,10 +581,11 @@ func (s *Store) upsertDevice(deviceID string, apnsToken, widgetToken *string) er
 }
 
 type Device struct {
-	DeviceID    string
-	APNsToken   string
-	WidgetToken string
-	UpdatedAt   time.Time
+	DeviceID               string
+	APNsToken              string
+	WidgetToken            string
+	UpdatedAt              time.Time
+	registrationGeneration string
 }
 
 type DeviceTestResult struct {
@@ -626,9 +627,9 @@ func (s *Store) GetDevice(deviceID string) (Device, bool, error) {
 	var d Device
 	var updatedAtStr string
 	err := s.db.QueryRow(
-		`SELECT device_id, apns_token, widget_token, updated_at FROM devices WHERE device_id = ?`,
+		`SELECT device_id, apns_token, widget_token, updated_at, registration_generation FROM devices WHERE device_id = ?`,
 		deviceID,
-	).Scan(&d.DeviceID, &d.APNsToken, &d.WidgetToken, &updatedAtStr)
+	).Scan(&d.DeviceID, &d.APNsToken, &d.WidgetToken, &updatedAtStr, &d.registrationGeneration)
 	if err == sql.ErrNoRows {
 		return Device{}, false, nil
 	}
@@ -643,7 +644,7 @@ func (s *Store) GetDevice(deviceID string) (Device, bool, error) {
 }
 
 func (s *Store) ListDevices() ([]Device, error) {
-	rows, err := s.eventDB().Query(`SELECT device_id, apns_token, widget_token, updated_at FROM devices`)
+	rows, err := s.eventDB().Query(`SELECT device_id, apns_token, widget_token, updated_at, registration_generation FROM devices`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list devices: %w", err)
 	}
@@ -653,7 +654,7 @@ func (s *Store) ListDevices() ([]Device, error) {
 	for rows.Next() {
 		var d Device
 		var updatedAtStr string
-		if err := rows.Scan(&d.DeviceID, &d.APNsToken, &d.WidgetToken, &updatedAtStr); err != nil {
+		if err := rows.Scan(&d.DeviceID, &d.APNsToken, &d.WidgetToken, &updatedAtStr, &d.registrationGeneration); err != nil {
 			return nil, fmt.Errorf("store: scan device: %w", err)
 		}
 		d.UpdatedAt, err = time.Parse(time.RFC3339, updatedAtStr)
@@ -694,8 +695,8 @@ func (s *Store) ClearAPNsToken(deviceID, failedToken string) error {
 	return nil
 }
 
-func (s *Store) ClearWidgetToken(deviceID, failedToken string) error {
-	_, err := s.db.Exec(`UPDATE devices SET widget_token = '', updated_at = ? WHERE device_id = ? AND widget_token = ?`, time.Now().UTC().Format(time.RFC3339), deviceID, failedToken)
+func (s *Store) ClearWidgetToken(deviceID, failedToken, generation string) error {
+	_, err := s.db.Exec(`UPDATE devices SET widget_token = '', updated_at = ? WHERE device_id = ? AND widget_token = ? AND registration_generation = ?`, time.Now().UTC().Format(time.RFC3339), deviceID, failedToken, generation)
 	if err != nil {
 		return fmt.Errorf("store: clear widget token: %w", err)
 	}
@@ -952,14 +953,14 @@ func (s *Store) deferAlerts(alerts []pendingAlert) error {
 }
 
 // rejectAlert clears a terminal token and its queued deliveries only if that
-// token is still registered. A replacement token inherits the pending alert.
-func (s *Store) rejectAlert(deviceID, token string) error {
+// token belongs to the same registration. A replacement token inherits the pending alert.
+func (s *Store) rejectAlert(deviceID, token, generation string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE devices SET apns_token = '', updated_at = ? WHERE device_id = ? AND apns_token = ?", time.Now().UTC().Format(time.RFC3339), deviceID, token)
+	result, err := tx.Exec("UPDATE devices SET apns_token = '', updated_at = ? WHERE device_id = ? AND apns_token = ? AND registration_generation = ?", time.Now().UTC().Format(time.RFC3339), deviceID, token, generation)
 	if err != nil {
 		return err
 	}
