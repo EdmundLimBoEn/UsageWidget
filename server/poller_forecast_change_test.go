@@ -43,3 +43,43 @@ func TestPollerForecastDoesNotTriggerDuplicateWidgetDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestPollerRecoveryRefreshesWidget(t *testing.T) {
+	poller, store, healthy, client := newPollerHarness(t)
+	notifier := &recordingNotifier{}
+	poller.notifier = notifier
+	if err := store.UpsertDevice("phone", "", "widget"); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(crossUsageBody, "2026-07-17T20:00:00Z", time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		if !healthy.Load() {
+			return testHTTPResponse(http.StatusInternalServerError, "boom"), nil
+		}
+		return testHTTPResponse(http.StatusOK, body), nil
+	})}
+
+	for _, step := range []struct {
+		name             string
+		healthy, changed bool
+		widgets          int
+	}{
+		{"initial", true, true, 1},
+		{"failure", false, false, 1},
+		{"recovery", true, true, 2},
+		{"identical", true, false, 2},
+	} {
+		healthy.Store(step.healthy)
+		result := poller.PollNow(context.Background())
+		if result.Success != step.healthy || result.SnapshotChanged != step.changed {
+			t.Fatalf("%s: unexpected poll result: %+v", step.name, result)
+		}
+		snapshot := latestSnap(t, store)
+		if snapshot.Stale == step.healthy || (snapshot.Providers[0].Windows[0].Forecast != nil) != step.healthy {
+			t.Fatalf("%s: unexpected stale or forecast state", step.name)
+		}
+		if notifier.widgets != step.widgets {
+			t.Fatalf("%s: widget deliveries=%d, want %d", step.name, notifier.widgets, step.widgets)
+		}
+	}
+}

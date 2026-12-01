@@ -509,7 +509,7 @@ func (p *Poller) snapshotChanged(snapshot Snapshot) bool {
 	}
 	a, _ := json.Marshal(providersWithoutForecasts(previous.Providers))
 	b, _ := json.Marshal(providersWithoutForecasts(snapshot.Providers))
-	return string(a) != string(b)
+	return previous.Stale != snapshot.Stale || string(a) != string(b)
 }
 
 // Forecasts are derived after change detection; compare usage without modifying either snapshot.
