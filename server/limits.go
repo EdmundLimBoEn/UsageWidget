@@ -174,20 +174,18 @@ func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte
 		}
 		got = true
 		for pid, p := range extra.Providers {
-			key := canonicalProviderID(pid)
-			if present[key] {
+			if present[pid] {
 				continue
 			}
 			base.Providers[pid] = p
-			present[key] = true
+			present[pid] = true
 		}
 		for _, e := range extra.Errors {
-			key := canonicalProviderID(e.ProviderID)
-			if present[key] {
+			if present[e.ProviderID] {
 				continue
 			}
 			base.Errors = append(base.Errors, e)
-			present[key] = true
+			present[e.ProviderID] = true
 		}
 	}
 	if !got {

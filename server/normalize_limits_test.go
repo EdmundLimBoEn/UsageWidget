@@ -234,6 +234,9 @@ case "$2" in
   cursor)
     printf '%s' '{"schema":"crossusage.limits.v1","providers":{"cursor":{"displayName":"Cursor","resources":{"total-usage":{"unit":"percent","utilization":0.1,"windowSeconds":2592000,"label":"Total usage"}}}},"errors":[]}'
     ;;
+  codex)
+    printf '%s' '{"schema":"crossusage.limits.v1","providers":{"codex":CANONICAL,"codex_cli":{"resources":{"session":{"unit":"percent","used":80,"limit":100}}}},"errors":[]}'
+    ;;
   copilot)
     printf '%s' '{"schema":"crossusage.limits.v1","providers":{"copilot":{"displayName":"Copilot","resources":{"premium-credits":{"unit":"percent","utilization":0.3,"windowSeconds":2592000,"label":"Premium"}}}},"errors":[]}'
     ;;
@@ -247,24 +250,50 @@ case "$2" in
     ;;
 esac
 `
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	body, err := CollectCrossUsageLimits(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap, err := Normalize(body, 5, time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := make([]string, 0, len(snap.Providers))
-	for _, p := range snap.Providers {
-		ids = append(ids, p.ID)
-	}
-	joined := strings.Join(ids, ",")
-	if !strings.Contains(joined, "cursor") || !strings.Contains(joined, "copilot") || !strings.Contains(joined, "claude_code") {
-		t.Fatalf("merged ids=%v body=%s", ids, body)
+	for _, tc := range []struct {
+		name, canonical string
+		want            float64
+	}{
+		{"canonical", `{"resources":{"session":{"unit":"percent","used":20,"limit":100}}}`, 20},
+		{"canonical without windows", `{"stale":true,"resources":{}}`, 80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(strings.ReplaceAll(script, "CANONICAL", tc.canonical)), 0700); err != nil {
+				t.Fatal(err)
+			}
+			body, err := CollectCrossUsageLimits(t.Context(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, err := Normalize(body, 5, time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]string, 0, len(snap.Providers))
+			for _, p := range snap.Providers {
+				ids = append(ids, p.ID)
+			}
+			joined := strings.Join(ids, ",")
+			if !strings.Contains(joined, "cursor") || !strings.Contains(joined, "copilot") || !strings.Contains(joined, "claude_code") {
+				t.Fatalf("merged ids=%v body=%s", ids, body)
+			}
+			var codexCount int
+			for _, p := range snap.Providers {
+				if p.ID != "codex" {
+					continue
+				}
+				codexCount++
+				if len(p.Windows) != 1 || p.Windows[0].UsedPercent != tc.want {
+					t.Fatalf("expected one Codex window at %g%%, got %+v", tc.want, p)
+				}
+			}
+			if codexCount != 1 {
+				t.Fatalf("expected exactly one Codex provider, got %d", codexCount)
+			}
+			if !strings.Contains(string(body), `"codex":`) || !strings.Contains(string(body), `"codex_cli":`) {
+				t.Fatal("fallback must preserve both raw Codex provider IDs")
+			}
+		})
 	}
 }
 
