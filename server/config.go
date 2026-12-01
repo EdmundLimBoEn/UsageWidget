@@ -41,6 +41,11 @@ func LoadConfig() (Config, error) {
 	if err != nil || maxDevices <= 0 {
 		return Config{}, fmt.Errorf("MAX_DEVICES must be a positive integer")
 	}
+	apnsEnv := envOr("APNS_ENV", "sandbox")
+	if apnsEnv != "sandbox" && apnsEnv != "production" {
+		return Config{}, fmt.Errorf("APNS_ENV must be sandbox or production")
+	}
+
 	return Config{
 		MaxDevices:      maxDevices,
 		Token:           token,
@@ -55,7 +60,7 @@ func LoadConfig() (Config, error) {
 		APNsKeyID:    os.Getenv("APNS_KEY_ID"),
 		APNsTeamID:   os.Getenv("APNS_TEAM_ID"),
 		APNsBundleID: os.Getenv("APNS_BUNDLE_ID"),
-		APNsEnv:      envOr("APNS_ENV", "sandbox"),
+		APNsEnv:      apnsEnv,
 	}, nil
 }
 
