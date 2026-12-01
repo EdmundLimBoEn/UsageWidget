@@ -62,6 +62,8 @@ func inferWindowLabel(title, key string) string {
 		return "5h"
 	case strings.Contains(lower, "weekly") || strings.Contains(lower, "7d"):
 		return "7d"
+	case strings.Contains(lower, "14d"):
+		return "14d"
 	case strings.Contains(lower, "monthly") || strings.Contains(lower, "30d") || strings.Contains(lower, "total"):
 		return "30d"
 	case strings.Contains(lower, "daily") || strings.Contains(lower, "1d") || strings.Contains(lower, "24h"):
