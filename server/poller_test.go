@@ -102,6 +102,30 @@ func TestPollerStaleFallback(t *testing.T) {
 	}
 }
 
+func TestPollerNormalizationErrorMarksStale(t *testing.T) {
+	poller, store, _, client := newPollerHarness(t)
+	if result := poller.PollNow(context.Background()); !result.Success {
+		t.Fatalf("seed poll failed: %+v", result)
+	}
+	fresh := latestSnap(t, store)
+	if fresh.Stale {
+		t.Fatal("seed snapshot is stale")
+	}
+
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		return testHTTPResponse(http.StatusOK, `{}`), nil
+	})}
+	result := poller.PollNow(context.Background())
+	if result.Success || result.Error != "normalize: unrecognized CrossUsage payload" {
+		t.Fatalf("expected normalization failure, got %+v", result)
+	}
+	stale := latestSnap(t, store)
+	if !stale.Stale || !stale.FetchedAt.Equal(fresh.FetchedAt) ||
+		len(stale.Providers) != 1 || stale.Providers[0].ID != "codex" {
+		t.Fatalf("expected stale previous snapshot, got %+v", stale)
+	}
+}
+
 func TestPollerPreservesLastKnownUsageForErroredProvider(t *testing.T) {
 	poller, store, _, client := newPollerHarness(t)
 	responses := []string{
