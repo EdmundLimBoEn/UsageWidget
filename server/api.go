@@ -98,14 +98,14 @@ func (a *API) SetNextPollAt(at time.Time) {
 	a.nextPollAt = &at
 }
 
-func (a *API) RecordWidgetDelivery(delivery DeliveryCount, status DeliveryStatus, detail string) {
+func (a *API) RecordWidgetDelivery(phase widgetDeliveryPhase) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now().UTC()
 	a.widgetDelivery = widgetDeliveryHealth{
-		Status: string(status), LastAttemptAt: &now,
-		Attempted: delivery.Attempted, Succeeded: delivery.Succeeded, Failed: delivery.Failed,
-		LastError: truncateDiagnostic(detail, 180),
+		Status: string(phase.Status), LastAttemptAt: &now,
+		Attempted: phase.Count.Attempted, Succeeded: phase.Count.Succeeded, Failed: phase.Count.Failed,
+		LastError: truncateDiagnostic(phase.Detail, 180),
 	}
 }
 
