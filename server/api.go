@@ -305,9 +305,9 @@ func (a *API) handleReadinessTest(w http.ResponseWriter, r *http.Request) {
 	result := DeviceTestResult{DeviceID: deviceID, AttemptedAt: now}
 	var details []string
 	if device.APNsToken != "" {
-		result.AlertAttempted = true
 		if a.apnsOperational() {
 			ev := readinessTestEvent()
+			result.AlertAttempted = true
 			if err := a.notifier.SendAlert(r.Context(), device.APNsToken, ev); err == nil {
 				result.AlertAccepted = true
 			} else {
@@ -316,8 +316,8 @@ func (a *API) handleReadinessTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if device.WidgetToken != "" {
-		result.WidgetAttempted = true
 		if a.apnsOperational() {
+			result.WidgetAttempted = true
 			if err := a.notifier.SendWidgetRefresh(r.Context(), device.WidgetToken); err == nil {
 				result.WidgetAccepted = true
 			} else {

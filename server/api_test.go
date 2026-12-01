@@ -627,6 +627,66 @@ func TestReadinessTestTargetsDevicePersistsAndRateLimits(t *testing.T) {
 	}
 }
 
+type readinessFailingNotifier struct {
+	recordingNotifier
+	enabled bool
+}
+
+func (n *readinessFailingNotifier) Enabled() bool { return n.enabled }
+
+func (n *readinessFailingNotifier) SendAlert(ctx context.Context, token string, ev Event) error {
+	_ = n.recordingNotifier.SendAlert(ctx, token, ev)
+	return fmt.Errorf("synthetic alert failure")
+}
+
+func (n *readinessFailingNotifier) SendWidgetRefresh(ctx context.Context, token string) error {
+	_ = n.recordingNotifier.SendWidgetRefresh(ctx, token)
+	return fmt.Errorf("synthetic widget failure")
+}
+
+func TestReadinessTestAttemptFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		enabled   bool
+		wantCalls int
+	}{
+		{"disabled", false, 0},
+		{"enabled with errors", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestStore(t)
+			cfg := Config{Token: "secret-token", CrossUsageURL: "http://127.0.0.1:0", APNsKeyPath: "key", APNsKeyID: "kid", APNsTeamID: "team", APNsBundleID: "app"}
+			api := NewAPI(cfg, store, NewCrossUsageHTTPClient(cfg.CrossUsageURL))
+			notifier := &readinessFailingNotifier{enabled: tc.enabled}
+			api.SetNotifier(notifier)
+			if err := store.UpsertDevice("phone", strings.Repeat("a", 64), strings.Repeat("b", 64)); err != nil {
+				t.Fatal(err)
+			}
+			rec := doRequest(t, api, http.MethodPost, "/v1/readiness/phone/test", "secret-token", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if len(notifier.alerts) != tc.wantCalls || notifier.widgets != tc.wantCalls {
+				t.Errorf("calls: alerts=%d widgets=%d want %d each", len(notifier.alerts), notifier.widgets, tc.wantCalls)
+			}
+			var response ReadinessTestResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.AlertAttempted != tc.enabled || response.WidgetAttempted != tc.enabled || response.AlertAccepted || response.WidgetAccepted {
+				t.Errorf("unexpected response flags: %+v", response)
+			}
+			stored, ok, err := store.LatestDeviceTestResult("phone")
+			if err != nil || !ok {
+				t.Fatalf("stored=%+v ok=%v err=%v", stored, ok, err)
+			}
+			if stored.AlertAttempted != tc.enabled || stored.WidgetAttempted != tc.enabled || stored.AlertAccepted || stored.WidgetAccepted {
+				t.Errorf("unexpected stored flags: %+v", stored)
+			}
+		})
+	}
+}
+
 type readinessSnapshotNotifier struct {
 	recordingNotifier
 	onAlert func()
