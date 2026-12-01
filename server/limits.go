@@ -243,13 +243,30 @@ func normalizeLimitsV1(body []byte, pollIntervalMinutes int, fetchedAt time.Time
 		return Snapshot{}, fmt.Errorf("normalize crossusage: decode limits.v1: %w", err)
 	}
 	byID := make(map[string]Provider, len(env.Providers)+len(env.Errors))
-	for rawID, raw := range env.Providers {
+	rawIDs := make([]string, 0, len(env.Providers))
+	for rawID := range env.Providers {
+		rawIDs = append(rawIDs, rawID)
+	}
+	// Prefer exact canonical IDs, then lexicographically ordered aliases.
+	sort.Slice(rawIDs, func(i, j int) bool {
+		a, b := rawIDs[i], rawIDs[j]
+		aCanonical, bCanonical := a == canonicalProviderID(a), b == canonicalProviderID(b)
+		if aCanonical != bCanonical {
+			return aCanonical
+		}
+		return a < b
+	})
+	for _, rawID := range rawIDs {
+		raw := env.Providers[rawID]
 		id := canonicalProviderID(rawID)
 		if id == "" || !inProviderCatalog(id) {
 			continue
 		}
 		p := limitsProviderToDomain(id, raw, fetchedAt)
 		if !keepPlanProvider(p) {
+			continue
+		}
+		if existing, ok := byID[id]; ok && (len(existing.Windows) > 0 || len(p.Windows) == 0) {
 			continue
 		}
 		byID[id] = p
