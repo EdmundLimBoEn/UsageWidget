@@ -39,8 +39,11 @@ func run() int {
 		notifier, _ = server.NewNotifier(server.Config{})
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	api := server.NewAPI(cfg, store, source)
-	poller := server.NewPoller(store, source, notifier, api)
+	poller := server.NewPollerWithContext(ctx, store, source, notifier, api)
 	api.SetPoller(poller)
 	api.SetNotifier(notifier)
 
@@ -60,9 +63,6 @@ func run() int {
 
 	servers := []*http.Server{mainServer}
 	listeners := []net.Listener{mainListener}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	api.SetPolling(true)
 	pollDone := make(chan struct{})
@@ -113,7 +113,17 @@ func serveUntilShutdown(ctx context.Context, stop context.CancelFunc, servers []
 	}
 	shutdownWG.Wait()
 	serveWG.Wait()
-	<-pollDone
+	select {
+	case <-pollDone:
+	case <-shutdownCtx.Done():
+		// The HTTP shutdown may have consumed the entire grace period.
+		select {
+		case <-pollDone:
+		default:
+			log.Printf("poll shutdown: %v", shutdownCtx.Err())
+			exitCode = 1
+		}
+	}
 	// A Serve failure can race with the shutdown signal.
 	select {
 	case err := <-errCh:
