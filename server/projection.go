@@ -133,16 +133,15 @@ func joinAnnotationParts(parts ...string) string {
 }
 
 // preferForecast picks pace when history regression is thin,
-// otherwise keeps the richer history-based burn forecast and copies annotation.
-func preferForecast(pace, history *WindowForecast) *WindowForecast {
+// otherwise keeps the richer history-based burn forecast.
+func preferForecast(pace, history *WindowForecast, resetsAt time.Time) *WindowForecast {
 	switch {
 	case pace == nil:
 		return history
 	case history == nil:
 		return pace
 	case history.SampleCount >= 3 && history.BasedOnHours >= 0.5:
-		// Keep history exhaustion semantics authoritative. Only borrow pace
-		// annotation when both agree on exhausts-before-reset.
+		// Keep history exhaustion semantics authoritative, including its countdown.
 		if history.WindowLabel == "" {
 			history.WindowLabel = pace.WindowLabel
 		}
@@ -150,7 +149,9 @@ func preferForecast(pace, history *WindowForecast) *WindowForecast {
 			history.Source = "history"
 		}
 		if history.ExhaustsBeforeReset == pace.ExhaustsBeforeReset {
-			if pace.Annotation != "" {
+			if history.ExhaustsBeforeReset {
+				history.Annotation = joinAnnotationParts("resets "+formatDurationShort(resetsAt.Sub(history.ComputedAt)), paceAnnotationFromHistory(history))
+			} else if pace.Annotation != "" {
 				history.Annotation = pace.Annotation
 			}
 			if pace.ProjectedPercentAtReset != nil {
