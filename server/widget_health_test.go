@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 type widgetHealthNotifier struct {
 	alertErr, widgetErr error
 	alerts, widgets     int
+	cancel              context.CancelFunc
 }
 
 func (n *widgetHealthNotifier) SendAlert(context.Context, string, Event) error {
@@ -20,6 +22,9 @@ func (n *widgetHealthNotifier) SendAlert(context.Context, string, Event) error {
 
 func (n *widgetHealthNotifier) SendWidgetRefresh(context.Context, string) error {
 	n.widgets++
+	if n.cancel != nil {
+		n.cancel()
+	}
 	return n.widgetErr
 }
 
@@ -106,6 +111,47 @@ func TestHealthReportsWidgetPreparationAndSkippedPhase(t *testing.T) {
 			if rec.Code != http.StatusOK || got.Status != wantStatus || got.Attempted != 0 ||
 				got.Succeeded != 0 || got.Failed != 0 || got.LastError != wantDetail || got.LastAttemptAt == nil {
 				t.Fatalf("unexpected widget health: HTTP %d %+v", rec.Code, got)
+			}
+		})
+	}
+}
+
+func TestHealthReportsInterruptedWidgetPhase(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		cancelBeforeDispatch bool
+		wantAttempts         int
+	}{
+		{"after first success", false, 1},
+		{"before first send", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			poller, store, _, _ := newPollerHarness(t)
+			for _, device := range []string{"phone", "tablet"} {
+				if err := store.UpsertDevice(device, "", device+"-widget"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			notifier := &widgetHealthNotifier{cancel: cancel}
+			poller.notifier = notifier
+			if tc.cancelBeforeDispatch {
+				cancel()
+			}
+			result := poller.dispatch(ctx, true)
+			poller.api.RecordWidgetDelivery(result.WidgetPhase)
+			rec := doRequest(t, poller.api, http.MethodGet, "/v1/health", "x", nil)
+			var health healthResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+				t.Fatal(err)
+			}
+			got := health.WidgetDelivery
+			wantDetail := fmt.Sprintf("widget delivery interrupted: %d unattempted", 2-tc.wantAttempts)
+			if rec.Code != http.StatusOK || got.Status != "warning" || got.LastError != wantDetail ||
+				got.Attempted != tc.wantAttempts || got.Succeeded != tc.wantAttempts || got.Failed != 0 ||
+				notifier.widgets != tc.wantAttempts || got.LastAttemptAt == nil {
+				t.Fatalf("unexpected widget health: HTTP %d %+v (notifier calls: %d)", rec.Code, got, notifier.widgets)
 			}
 		})
 	}
