@@ -429,3 +429,38 @@ func TestForecastFractionalSecondCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestForecastExcludesFutureSamplesAfterClockRollback(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	for i, sample := range []struct {
+		at   time.Time
+		used float64
+	}{
+		{now.Add(-30 * time.Minute), 10},
+		{now.Add(30 * time.Minute), 30},
+		{now, 20},
+	} {
+		snap := Snapshot{
+			FetchedAt: sample.at,
+			Providers: []Provider{{ID: "codex", Windows: []Window{{
+				ID: "codex.primary", WindowLabel: "5h", UsedPercent: sample.used,
+				RemainingPercent: 100 - sample.used, ResetsAt: &reset,
+			}}}},
+		}
+		if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			f := snap.Providers[0].Windows[0].Forecast
+			if f == nil || f.Source != "pace" || !f.ComputedAt.Equal(now) {
+				t.Fatalf("expected noon pace forecast with only two eligible samples, got %+v", f)
+			}
+		}
+	}
+}
