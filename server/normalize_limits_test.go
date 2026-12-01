@@ -224,3 +224,18 @@ func TestAntigravityMapsToGemini(t *testing.T) {
 		t.Fatalf("got %+v", snap.Providers)
 	}
 }
+
+func TestNormalizeLimitsV1NegativePercentUsed(t *testing.T) {
+	body := `{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","used":-0.25,"label":"Session"}}}}}`
+	snap, err := Normalize([]byte(body), 5, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Providers) != 1 || snap.Providers[0].ID != "codex" || len(snap.Providers[0].Windows) != 1 {
+		t.Fatalf("unexpected providers: %+v", snap.Providers)
+	}
+	w := snap.Providers[0].Windows[0]
+	if w.UsedPercent != 0 || w.RemainingPercent != 100 {
+		t.Fatalf("got %g%% used, %g%% remaining; want 0%% used, 100%% remaining", w.UsedPercent, w.RemainingPercent)
+	}
+}
