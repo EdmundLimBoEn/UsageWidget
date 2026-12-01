@@ -414,6 +414,9 @@ func consumptionUsedPercent(res limitsV1Resource) (float64, bool) {
 	}
 	if res.Used != nil && strings.EqualFold(res.Unit, "percent") {
 		u := *res.Used
+		if u < 0 {
+			u = 0
+		}
 		if u <= 1 {
 			return u * 100, true
 		}
