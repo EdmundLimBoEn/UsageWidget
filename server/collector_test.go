@@ -122,3 +122,26 @@ func TestExtractJSONDocumentLargeTruncatedString(t *testing.T) {
 		t.Fatal("parsing a 4 MiB truncated string exceeded two seconds")
 	}
 }
+
+func TestCollectorRedactsCommandDiagnostics(t *testing.T) {
+	const sentinel = "dummy-sensitive-marker"
+	for _, tc := range []struct {
+		name, diagnostic, want string
+		args                   []string
+	}{
+		{"explicit", "unexpected failure", "collector command failed", []string{"probe"}},
+		{"explicit rate limit", "rate limited", "collector rate limited", []string{"probe"}},
+		{"explicit authentication", "authentication failed", "collector authentication required", []string{"probe"}},
+		{"catalog", "unexpected failure", "crossusage: command failed", nil},
+		{"catalog unknown plugin", "unknown plugin", "crossusage: unknown plugin", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := collectorScript(t, "echo '"+sentinel+" "+tc.diagnostic+"' >&2; exit 1")
+			rec := httptest.NewRecorder()
+			NewCollectorWithArgs(binary, tc.args).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
+			if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != tc.want || strings.Contains(rec.Body.String(), sentinel) {
+				t.Fatal("expected only the safe failure category")
+			}
+		})
+	}
+}

@@ -115,15 +115,67 @@ func TestCrossUsageErrorsRedactedInPollAPI(t *testing.T) {
 			if rec.Code != http.StatusBadGateway || got.Error != "crossusage: "+tc.category {
 				t.Fatalf("expected fixed error category %q", tc.category)
 			}
-			for _, forbidden := range []string{"argument-marker", "credential-marker", "tail-marker", binary} {
-				if strings.Contains(logs.String(), forbidden) {
-					t.Fatal("sensitive or unbounded diagnostic in log")
+			for _, forbidden := range []string{"argument-marker", "credential-marker", "diagnostic-marker", "tail-marker", binary} {
+				if strings.Contains(logs.String(), forbidden) || strings.Contains(rec.Body.String(), forbidden) {
+					t.Fatal("sensitive diagnostic in log or poll response")
 				}
 			}
 			if tc.category == "command failed" || tc.category == "unexpected HTTP status" {
-				if !strings.Contains(logs.String(), "diagnostic-marker") || !strings.Contains(logs.String(), "…") {
-					t.Fatal("missing truncated diagnostic")
+				if !strings.Contains(logs.String(), "crossusage: "+tc.category) {
+					t.Fatal("missing safe diagnostic category")
 				}
+			}
+		})
+	}
+}
+
+func TestCrossUsageRedactedDiagnosticsPreserveRetryClassification(t *testing.T) {
+	const sentinel = "dummy-sensitive-marker"
+	for _, tc := range []struct {
+		diagnostic string
+		retry      bool
+	}{
+		{"connection timeout", true},
+		{"rate limit: connection timeout", false},
+		{"authentication failed", false},
+		{"unknown plugin", false},
+	} {
+		for _, catalog := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/catalog=%t", tc.diagnostic, catalog), func(t *testing.T) {
+				binary := collectorScript(t, "echo '"+sentinel+" "+tc.diagnostic+"' >&2; exit 1")
+				client := NewCrossUsageBinaryClient(binary)
+				if !catalog {
+					client.Cmd = append(client.Cmd, "probe")
+				}
+				var logs bytes.Buffer
+				previous := log.Writer()
+				log.SetOutput(&logs)
+				defer log.SetOutput(previous)
+				_, err := client.Fetch(context.Background())
+				if err == nil || isRetryablePollError(err) != tc.retry {
+					t.Fatal("unexpected retry classification")
+				}
+				if strings.Contains(err.Error(), sentinel) || strings.Contains(logs.String(), sentinel) || !strings.Contains(logs.String(), "crossusage: command failed") {
+					t.Fatal("expected only safe diagnostics")
+				}
+			})
+		}
+	}
+	for _, status := range []int{http.StatusRequestTimeout, http.StatusGatewayTimeout, http.StatusBadGateway, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			client := &CrossUsageClient{URL: "http://collector/usage", httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return testHTTPResponse(status, sentinel+" connection timeout"), nil
+			})}}
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(previous)
+			_, err := client.Fetch(context.Background())
+			if err == nil || isRetryablePollError(err) != (status == 408 || status == 504) {
+				t.Fatal("unexpected HTTP retry classification")
+			}
+			if strings.Contains(err.Error(), sentinel) || strings.Contains(logs.String(), sentinel) || !strings.Contains(logs.String(), "unexpected HTTP status") {
+				t.Fatal("expected only safe diagnostics")
 			}
 		})
 	}

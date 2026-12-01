@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -54,7 +53,7 @@ func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "collector timeout", http.StatusGatewayTimeout)
 				return
 			}
-			http.Error(w, truncateDiagnostic(err.Error(), 180), http.StatusServiceUnavailable)
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		writeCollectedJSON(w, body)
@@ -103,10 +102,8 @@ func classifyCollectorFailure(stderr string) string {
 		return "collector rate limited"
 	case strings.Contains(lower, "unauthorized"), strings.Contains(lower, "authentication"), strings.Contains(lower, "login"):
 		return "collector authentication required"
-	case strings.TrimSpace(stderr) == "":
-		return "collector command failed"
 	default:
-		return fmt.Sprintf("collector command failed: %s", truncateDiagnostic(stderr, 180))
+		return "collector command failed"
 	}
 }
 

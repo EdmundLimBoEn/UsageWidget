@@ -126,7 +126,7 @@ func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte
 		}
 		var extra limitsV1Envelope
 		if err := json.Unmarshal(raw, &extra); err != nil {
-			lastErr = err
+			lastErr = fmt.Errorf("crossusage: invalid limits JSON")
 			continue
 		}
 		got = true
@@ -155,7 +155,7 @@ func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte
 	}
 	out, err := json.Marshal(base)
 	if err != nil {
-		return nil, fmt.Errorf("crossusage: encode merged limits: %w", err)
+		return nil, fmt.Errorf("crossusage: encode merged limits failed")
 	}
 	return out, nil
 }
@@ -171,7 +171,7 @@ func runCrossUsageCLI(ctx context.Context, binary string, args ...string) ([]byt
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("crossusage: timeout running %s %s", binary, strings.Join(args, " "))
+		return nil, &crossUsageError{message: "crossusage: timeout running command", retryable: isRetryablePollError(ctx.Err())}
 	}
 	if stdout.Len() > collectorMaxResponseBytes {
 		return nil, fmt.Errorf("crossusage: response too large")
@@ -184,7 +184,11 @@ func runCrossUsageCLI(ctx context.Context, binary string, args ...string) ([]byt
 		if detail == "" {
 			detail = runErr.Error()
 		}
-		return nil, fmt.Errorf("crossusage: %s", truncateDiagnostic(detail, 180))
+		category := "command failed"
+		if strings.Contains(strings.ToLower(detail), "unknown plugin") {
+			category = "unknown plugin"
+		}
+		return nil, &crossUsageError{message: "crossusage: " + category, retryable: retryablePollError(detail)}
 	}
 	return nil, fmt.Errorf("crossusage: invalid JSON")
 }
