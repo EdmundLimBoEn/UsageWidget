@@ -317,15 +317,12 @@ func TestDevicePartialUpdatePreservesOtherToken(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 
-	var got deviceResponse
+	var got map[string]json.RawMessage
 	if err := json.Unmarshal(rec2.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode device response: %v", err)
 	}
-	if got.APNsToken != "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" {
-		t.Fatalf("expected apnsToken preserved as a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1, got %q", got.APNsToken)
-	}
-	if got.WidgetToken != "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4" {
-		t.Fatalf("expected widgetToken updated to d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4, got %q", got.WidgetToken)
+	if len(got) != 1 || string(got["deviceID"]) != `"dev-1"` {
+		t.Fatal("registration acknowledgement must contain only deviceID")
 	}
 
 	devices, err := store.ListDevices()

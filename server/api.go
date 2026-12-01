@@ -808,9 +808,7 @@ type deviceRequest struct {
 }
 
 type deviceResponse struct {
-	DeviceID    string `json:"deviceID"`
-	APNsToken   string `json:"apnsToken"`
-	WidgetToken string `json:"widgetToken"`
+	DeviceID string `json:"deviceID"`
 }
 
 const invalidDeviceTokenCategory = "invalid device token"
@@ -852,12 +850,7 @@ func (a *API) handlePostDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "device registration failed"})
 		return
 	}
-	device, _, err := a.store.GetDevice(req.DeviceID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "device registration failed"})
-		return
-	}
-	writeJSON(w, http.StatusOK, deviceResponse{DeviceID: req.DeviceID, APNsToken: device.APNsToken, WidgetToken: device.WidgetToken})
+	writeJSON(w, http.StatusOK, deviceResponse{DeviceID: req.DeviceID})
 }
 
 func (a *API) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
