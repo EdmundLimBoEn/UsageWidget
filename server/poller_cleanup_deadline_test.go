@@ -18,19 +18,15 @@ func (n terminalFailureNotifier) SendWidgetRefresh(_ context.Context, token stri
 	return n.fail(token)
 }
 
-func TestDispatchTerminalFailurePreservesRotatedToken(t *testing.T) {
+func TestDispatchTerminalFailureUsesCurrentRegistration(t *testing.T) {
 	for _, widget := range []bool{false, true} {
 		name := "alert"
 		if widget {
 			name = "widget"
 		}
 		t.Run(name, func(t *testing.T) {
-			for _, rotate := range []bool{false, true} {
-				name := "unchanged"
-				if rotate {
-					name = "rotated"
-				}
-				t.Run(name, func(t *testing.T) {
+			for _, change := range []string{"unchanged", "rotated", "reregistered"} {
+				t.Run(change, func(t *testing.T) {
 					store := openTestStore(t)
 					if err := store.UpsertDevice("phone", "old-alert", "old-widget"); err != nil {
 						t.Fatal(err)
@@ -44,7 +40,20 @@ func TestDispatchTerminalFailurePreservesRotatedToken(t *testing.T) {
 							t.Errorf("sent token=%q want=%q", token, want)
 						}
 						// Registration completes while the old token's APNs response is in flight.
-						if rotate {
+						switch change {
+						case "reregistered":
+							if err := store.DeleteDevice("phone"); err != nil {
+								t.Fatal(err)
+							}
+							if err := store.UpsertDevice("phone", "old-alert", "old-widget"); err != nil {
+								t.Fatal(err)
+							}
+							if !widget {
+								if err := store.enqueueAlert(Event{Key: "test"}); err != nil {
+									t.Fatal(err)
+								}
+							}
+						case "rotated":
 							if err := store.UpsertDevice("phone", "new-alert", "new-widget"); err != nil {
 								t.Fatal(err)
 							}
@@ -63,21 +72,23 @@ func TestDispatchTerminalFailurePreservesRotatedToken(t *testing.T) {
 						t.Fatalf("delivery=%+v", result)
 					}
 					wantPending := 0
-					if rotate && !widget {
+					if change != "unchanged" && !widget {
 						wantPending = 1
 					}
 					var pending int
 					if err := store.db.QueryRow(`SELECT count(*) FROM pending_alerts`).Scan(&pending); err != nil || pending != wantPending {
-						t.Fatalf("terminal delivery remains queued: count=%d err=%v", pending, err)
+						t.Errorf("pending alerts=%d err=%v; want %d", pending, err, wantPending)
 					}
 					got, ok, err := store.GetDevice("phone")
 					wantAlert, wantWidget := "old-alert", "old-widget"
-					if widget {
-						wantWidget = ""
-					} else {
-						wantAlert = ""
+					if change == "unchanged" {
+						if widget {
+							wantWidget = ""
+						} else {
+							wantAlert = ""
+						}
 					}
-					if rotate {
+					if change == "rotated" {
 						wantAlert, wantWidget = "new-alert", "new-widget"
 					}
 					if err != nil || !ok || got.APNsToken != wantAlert || got.WidgetToken != wantWidget {

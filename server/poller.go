@@ -381,7 +381,7 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 			result.Delivery.Alerts.Failed++
 			var apnsErr *APNSError
 			if errors.As(err, &apnsErr) && apnsErr.TerminalDeviceToken() {
-				if err := p.store.rejectAlert(alert.DeviceID, alert.Token); err != nil {
+				if err := p.store.rejectAlert(alert.DeviceID, alert.Token, alert.RegistrationGeneration); err != nil {
 					log.Printf("poller: reject alert: %v", err)
 				}
 			}
@@ -428,7 +428,7 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 				log.Printf("poller: widget refresh to %q: %v", device.DeviceID, err)
 				var apnsErr *APNSError
 				if errors.As(err, &apnsErr) && apnsErr.TerminalDeviceToken() {
-					if clearErr := p.store.ClearWidgetToken(device.DeviceID, device.WidgetToken); clearErr != nil {
+					if clearErr := p.store.ClearWidgetToken(device.DeviceID, device.WidgetToken, device.registrationGeneration); clearErr != nil {
 						log.Printf("poller: clear widget token for %q: %v", device.DeviceID, clearErr)
 					}
 				}

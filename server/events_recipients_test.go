@@ -28,7 +28,7 @@ func TestEventRecipientsLoadedOncePerTransaction(t *testing.T) {
 			// Count actual device-list row reads. Other device lookups for cadence
 			// and queueing do not select widget_token, so they are not counted.
 			if _, err := s.db.Exec(`ALTER TABLE devices RENAME TO recipient_devices;
-				CREATE VIEW devices AS SELECT device_id, apns_token, ` + function + `(widget_token) AS widget_token, updated_at FROM recipient_devices`); err != nil {
+				CREATE VIEW devices AS SELECT device_id, apns_token, ` + function + `(widget_token) AS widget_token, updated_at, registration_generation FROM recipient_devices`); err != nil {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
