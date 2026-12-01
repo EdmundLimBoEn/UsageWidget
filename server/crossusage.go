@@ -65,7 +65,7 @@ func (c *CrossUsageClient) Fetch(ctx context.Context) ([]byte, error) {
 	if len(c.Cmd) == 1 {
 		body, err := CollectCrossUsageLimits(ctx, c.Cmd[0])
 		if err != nil {
-			return nil, c.failure("command failed", err.Error(), err)
+			return nil, c.failure("command failed", "", err)
 		}
 		return body, nil
 	}
@@ -107,24 +107,24 @@ func (c *CrossUsageClient) fetchCmd(ctx context.Context) ([]byte, error) {
 func (c *CrossUsageClient) fetchHTTP(ctx context.Context) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 	if err != nil {
-		return nil, c.failure("build request failed", "invalid request URL", nil)
+		return nil, c.failure("build request failed", "", nil)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, c.failure("fetch failed", "HTTP transport failed", err)
+		return nil, c.failure("fetch failed", "", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, collectorMaxResponseBytes+1))
 	if err != nil {
-		return nil, c.failure("read body failed", "HTTP response read failed", err)
+		return nil, c.failure("read body failed", "", err)
 	}
 	if len(body) > collectorMaxResponseBytes {
 		return nil, fmt.Errorf("crossusage: response too large")
 	}
 	if resp.StatusCode != http.StatusOK {
-		failure := c.failure("unexpected HTTP status", fmt.Sprintf("status %d: %s", resp.StatusCode, body), nil)
+		failure := c.failure("unexpected HTTP status", "", nil)
 		failure.retryable = resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout
 		return nil, failure
 	}
@@ -160,18 +160,13 @@ func isRetryablePollError(err error) bool {
 	return retryablePollError(err.Error())
 }
 
-// Diagnostics stay in server logs; returned errors are safe for poll outcomes and APIs.
+// Classify diagnostics internally; never emit raw command or transport text.
 func (c *CrossUsageClient) failure(category, diagnostic string, cause error) *crossUsageError {
 	retryable := isRetryablePollError(cause)
 	// Command stderr can describe transient failures even when exit status cannot.
 	if category == "command failed" && !errors.Is(cause, context.Canceled) {
 		retryable = retryable || retryablePollError(diagnostic)
 	}
-	for _, arg := range c.Cmd {
-		if arg != "" {
-			diagnostic = strings.ReplaceAll(diagnostic, arg, "[redacted]")
-		}
-	}
-	log.Printf("crossusage: %s: %s", category, truncateDiagnostic(diagnostic, 180))
+	log.Printf("crossusage: %s", category)
 	return &crossUsageError{message: "crossusage: " + category, retryable: retryable}
 }
