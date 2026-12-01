@@ -13,6 +13,19 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          RELEASE_INPUT: ${{ inputs.version }}
+        run: bash scripts/resolve-release-version.sh
+
   test:
     runs-on: ubuntu-24.04
     steps:
@@ -39,6 +52,7 @@ jobs:
             bash -n "$file"
           done
       - run: |
+          bash tests/release_version_test.sh
           tests/installer_test.sh
           bash tests/cli_test.sh
 
@@ -46,7 +60,7 @@ jobs:
     uses: ./.github/workflows/windows-smoke.yml
 
   bundle:
-    needs: [test, windows-smoke]
+    needs: [version, test, windows-smoke]
     strategy:
       matrix:
         include:
@@ -68,21 +82,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-      - name: Resolve version
-        id: version
-        shell: bash
-        run: |
-          value="${{ inputs.version }}"
-          if [[ -z "$value" ]]; then value="${GITHUB_REF_NAME#v}"; fi
-          echo "value=$value" >> "$GITHUB_OUTPUT"
       - run: sudo apt-get update && sudo apt-get install -y jq zip
       - name: Package server
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          if [[ "${{ matrix.os }}" == linux ]]; then
-            scripts/package-release.sh "${{ steps.version.outputs.value }}" "${{ matrix.arch }}"
+          if [[ "$TARGET_OS" == linux ]]; then
+            scripts/package-release.sh "$RELEASE_VERSION" "$TARGET_ARCH"
           else
-            scripts/package-desktop-release.sh "${{ steps.version.outputs.value }}" "${{ matrix.os }}" "${{ matrix.arch }}"
+            scripts/package-desktop-release.sh "$RELEASE_VERSION" "$TARGET_OS" "$TARGET_ARCH"
           fi
       - uses: actions/upload-artifact@v4
         with:
