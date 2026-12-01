@@ -205,3 +205,23 @@ func testDevinCollectorRejectsRedirect(t *testing.T, status int) {
 		t.Fatalf("redirect target got %d requests, want 0", got)
 	}
 }
+
+func TestDevinUpstreamErrorBodyAbsentFromCollectorEnvelope(t *testing.T) {
+	const marker = "synthetic-provider-diagnostic"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, marker, http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	col := newDevinCollector("synthetic-key", srv.URL, srv.Client())
+	body := attachDevinLimitsWith(context.Background(), []byte(crossUsageBody), col)
+	if strings.Contains(string(body), marker) {
+		t.Fatal("Devin diagnostic survived in collector envelope")
+	}
+	var env limitsV1Envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Errors) != 1 || env.Errors[0].ProviderID != "devin" || env.Errors[0].Message != "provider request failed" {
+		t.Fatal("expected classified Devin error")
+	}
+}

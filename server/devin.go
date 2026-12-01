@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -79,7 +78,7 @@ func attachDevinLimitsWith(ctx context.Context, body []byte, col *devinCollector
 		if msg == "" {
 			msg = "authentication required"
 		}
-		env.Errors = append(env.Errors, limitsV1Error{ProviderID: "devin", Message: msg})
+		env.Errors = append(env.Errors, limitsV1Error{ProviderID: "devin", Message: classifyProviderError(msg)})
 	}
 	out, err := json.Marshal(env)
 	if err != nil {
@@ -155,7 +154,7 @@ func (c *devinCollector) fetch(ctx context.Context) (*limitsV1Provider, string, 
 		return nil, "Devin credit balance response too large", nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, classifyDevinStatus(resp.StatusCode, body), nil
+		return nil, classifyDevinStatus(resp.StatusCode), nil
 	}
 
 	var bal teamCreditBalance
@@ -172,18 +171,14 @@ func (c *devinCollector) fetch(ctx context.Context) (*limitsV1Provider, string, 
 	return provider, "", nil
 }
 
-func classifyDevinStatus(status int, body []byte) string {
+func classifyDevinStatus(status int) string {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "authentication required"
 	case http.StatusTooManyRequests:
 		return "rate limited"
 	default:
-		detail := truncateDiagnostic(string(body), 120)
-		if detail == "" {
-			return fmt.Sprintf("unexpected status %d", status)
-		}
-		return fmt.Sprintf("unexpected status %d: %s", status, detail)
+		return "provider request failed"
 	}
 }
 

@@ -45,6 +45,42 @@ type limitsV1Error struct {
 	Message    string `json:"message"`
 }
 
+// Provider diagnostics are untrusted text. Return only fixed categories, never
+// any part of the original message.
+func classifyProviderError(message string) string {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	switch {
+	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "overload"), strings.Contains(lower, "too many requests"):
+		return "rate limited"
+	case lower == "", strings.Contains(lower, "authentication"), strings.Contains(lower, "unauthorized"),
+		strings.Contains(lower, "not logged in"), strings.Contains(lower, "login"),
+		strings.Contains(lower, "no available fetch strategy"):
+		return "authentication required"
+	case strings.Contains(lower, "timeout"), strings.Contains(lower, "deadline"):
+		return "upstream timeout"
+	default:
+		return "provider request failed"
+	}
+}
+
+func classifyLimitsEnvelopeErrors(body []byte) ([]byte, error) {
+	if !looksLikeLimitsV1(body) {
+		return body, nil
+	}
+	var env limitsV1Envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("collector returned invalid limits JSON")
+	}
+	for i := range env.Errors {
+		env.Errors[i].Message = classifyProviderError(env.Errors[i].Message)
+	}
+	out, err := json.Marshal(env)
+	if err != nil {
+		return nil, fmt.Errorf("collector could not encode limits JSON")
+	}
+	return out, nil
+}
+
 type usageLineSnapshot struct {
 	ProviderID  string      `json:"providerId"`
 	DisplayName string      `json:"displayName"`
@@ -85,12 +121,12 @@ func CollectCrossUsageLimits(ctx context.Context, binary string) ([]byte, error)
 	ids := catalogPluginIDs()
 	raw, err := runCrossUsageCLI(ctx, binary, append([]string{"limits"}, ids...)...)
 	if err == nil && looksLikeLimitsV1(raw) {
-		return attachDevinLimits(ctx, raw), nil
+		return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, raw))
 	}
 	if err != nil && !isUnknownPlugin(err) && !looksLikeLimitsV1(raw) {
 		merged, mergeErr := collectLimitsByID(ctx, binary, ids)
 		if mergeErr == nil {
-			return attachDevinLimits(ctx, merged), nil
+			return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, merged))
 		}
 		return nil, err
 	}
@@ -98,7 +134,7 @@ func CollectCrossUsageLimits(ctx context.Context, binary string) ([]byte, error)
 	if mergeErr != nil {
 		return nil, mergeErr
 	}
-	return attachDevinLimits(ctx, merged), nil
+	return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, merged))
 }
 
 func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte, error) {
@@ -218,10 +254,7 @@ func normalizeLimitsV1(body []byte, pollIntervalMinutes int, fetchedAt time.Time
 		if _, ok := byID[id]; ok {
 			continue
 		}
-		msg := strings.TrimSpace(e.Message)
-		if msg == "" {
-			msg = "authentication required"
-		}
+		msg := classifyProviderError(e.Message)
 		p := Provider{ID: id, Name: displayNameForProvider(id), Error: msg}
 		if keepPlanProvider(p) {
 			byID[id] = p

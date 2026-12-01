@@ -77,7 +77,7 @@ func TestNormalizeLimitsV1CursorAndFiltersNoise(t *testing.T) {
 		t.Fatalf("codex credits: %+v", codex.Credits)
 	}
 	claude, ok := byID["claude_code"]
-	if !ok || claude.Error != "Not logged in" {
+	if !ok || claude.Error != "authentication required" {
 		t.Fatalf("claude: %+v ok=%v", claude, ok)
 	}
 }

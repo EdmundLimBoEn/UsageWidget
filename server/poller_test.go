@@ -186,3 +186,30 @@ func TestPollerNoRepeatEventsOnDuplicate(t *testing.T) {
 		t.Fatalf("duplicate poll emitted events: %+v", second)
 	}
 }
+
+func TestPollerClassifiesHTTPProviderErrorsBeforePersistingSnapshot(t *testing.T) {
+	t.Setenv(devinServiceKeyEnv, "")
+	const marker = "synthetic-provider-diagnostic"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","utilization":0.42}}}},"errors":[{"providerId":"claude","message":"authentication failed: `+marker+`"},{"providerId":"devin","message":"unexpected failure: `+marker+`"}]}`)
+	}))
+	defer srv.Close()
+	store := openTestStore(t)
+	poller := NewPoller(store, NewCrossUsageHTTPClient(srv.URL), noopNotifier{}, nil)
+	if result := poller.PollNow(context.Background()); !result.Success {
+		t.Fatal("partial poll failed")
+	}
+	_, payload, ok, err := store.LatestSnapshot()
+	if err != nil || !ok || strings.Contains(string(payload), marker) {
+		t.Fatal("expected persisted snapshot without diagnostic marker")
+	}
+	snap := latestSnap(t, store)
+	byID := map[string]Provider{}
+	for _, provider := range snap.Providers {
+		byID[provider.ID] = provider
+	}
+	if byID["claude_code"].Error != "authentication required" || byID["devin"].Error != "provider request failed" ||
+		len(byID["codex"].Windows) != 1 || byID["codex"].Windows[0].UsedPercent != 42 {
+		t.Fatal("expected classified errors and intact successful usage")
+	}
+}
