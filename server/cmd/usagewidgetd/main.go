@@ -15,6 +15,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	cfg, err := server.LoadConfig()
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -67,6 +71,10 @@ func main() {
 		poller.Run(ctx)
 	}()
 
+	return serveUntilShutdown(ctx, stop, servers, listeners, pollDone)
+}
+
+func serveUntilShutdown(ctx context.Context, stop context.CancelFunc, servers []*http.Server, listeners []net.Listener, pollDone <-chan struct{}) int {
 	errCh := make(chan error, len(servers))
 	var serveWG sync.WaitGroup
 	for i := range servers {
@@ -81,10 +89,12 @@ func main() {
 		}()
 	}
 
+	exitCode := 0
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
 		log.Printf("http server: %v", err)
+		exitCode = 1
 		stop()
 	}
 	log.Printf("shutting down")
@@ -104,4 +114,12 @@ func main() {
 	shutdownWG.Wait()
 	serveWG.Wait()
 	<-pollDone
+	// A Serve failure can race with the shutdown signal.
+	select {
+	case err := <-errCh:
+		log.Printf("http server: %v", err)
+		exitCode = 1
+	default:
+	}
+	return exitCode
 }
