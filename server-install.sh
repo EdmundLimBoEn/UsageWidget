@@ -446,21 +446,111 @@ do_backup() {
   tar -czf "$archive" -C "$work" .; rm -rf -- "$work"; say "$archive"
 }
 
-do_restore() {
+validate_restore_database() {
+  local db=$1 version
+  [[ $(sqlite3 -batch -bail -readonly "$db" 'PRAGMA integrity_check;') == ok ]] || return 1
+  version="$(sqlite3 -batch -bail -readonly "$db" 'SELECT MAX(version) FROM schema_migrations;')" || return 1
+  # Keep the supported migration range in sync with server/store.go.
+  case "$version" in 1|2|3) ;; *) return 1 ;; esac
+  sqlite3 -batch -bail -readonly "$db" '
+    SELECT id, fetched_at, payload FROM snapshots LIMIT 0;
+    SELECT key, value FROM settings LIMIT 0;
+    SELECT device_id, apns_token, widget_token, updated_at FROM devices LIMIT 0;
+    SELECT event_key, created_at FROM events LIMIT 0;
+    SELECT window_id, used_percent, resets_at, credits_available, updated_at FROM window_state LIMIT 0;
+    SELECT id, polled_at, success, snapshot_changed, duration_ms, error FROM poll_runs LIMIT 0;
+  ' || return 1
+  if (( version >= 2 )); then
+    sqlite3 -batch -bail -readonly "$db" '
+      SELECT event_key, device_id, payload, created_at FROM pending_alerts LIMIT 0;
+      SELECT device_id, window_id, reset_epoch, policy_fingerprint, last_delivered_at FROM alert_delivery_state LIMIT 0;
+    ' || return 1
+  fi
+  if (( version >= 3 )); then
+    sqlite3 -batch -bail -readonly "$db" 'SELECT registration_generation FROM devices LIMIT 0;' || return 1
+  fi
+}
+
+do_restore() (
   [[ -n $RESTORE_FILE ]] || RESTORE_FILE="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'usagewidget-*.tar.gz' -print | sort | tail -1)"
   [[ -f $RESTORE_FILE ]] || die "backup archive not found"
   if tar -tzf "$RESTORE_FILE" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then die "backup contains unsafe paths"; fi
-  local work listing db_path restore_env="$ENV_FILE"
+  need sqlite3
+  local listing db_path restore_env="$ENV_FILE" suffix path i
+  local -a destinations sources modes owners
   listing="$(tar -tvf "$RESTORE_FILE")" || die "cannot list backup archive"
   if grep -qvE '^[-d]' <<<"$listing"; then die "backup contains unsupported entry types"; fi
   # main requires root; keep the fresh staging directory root-owned during extraction.
-  work="$(mktemp -d)"; tar -xzf "$RESTORE_FILE" --no-same-owner -C "$work"; [[ -f $work/usagewidget.db && ! -L $work/usagewidget.db ]] || die "backup has no database"
+  work="$(mktemp -d)"
+  trap 'rm -rf -- "$work"' EXIT
+  tar -xzf "$RESTORE_FILE" --no-same-owner -C "$work"
+  [[ -f $work/usagewidget.db && ! -L $work/usagewidget.db ]] || die "backup has no database"
+  # Validate the standalone backup, never an archive-supplied SQLite sidecar.
+  staged="$(mktemp -d "$work/staged.XXXXXX")"
+  mv -- "$work/usagewidget.db" "$staged/database"
+  validate_restore_database "$staged/database" || die "backup database is invalid or has an unsupported schema"
   [[ -f $work/env && ! -L $work/env ]] && restore_env="$work/env"
   db_path="$(ENV_FILE="$restore_env" read_systemd_env DB_PATH || true)"
   db_path="${db_path:-$DATA_DIR/usagewidget.db}"
   [[ $db_path == /* ]] || db_path="$DATA_DIR/$db_path"
-  systemctl stop usagewidget; install -m 0600 -o usagewidget -g usagewidget "$work/usagewidget.db" "$db_path"; [[ -f $work/env && ! -L $work/env ]] && install -m 0600 -o root -g usagewidget "$work/env" "$ENV_FILE"; [[ -f $work/apns-key.p8 && ! -L $work/apns-key.p8 ]] && install -m 0640 -o root -g usagewidget "$work/apns-key.p8" "$CONFIG_DIR/AuthKey.p8"; systemctl start usagewidget; rm -rf -- "$work"; wait_for_health 30 || die "restored server failed health check"; say "Restore complete"
-}
+  destinations=("$db_path")
+  sources=("$staged/database")
+  modes=(0600)
+  owners=(usagewidget)
+  for suffix in -wal -shm -journal; do
+    destinations+=("$db_path$suffix")
+    sources+=("")
+    modes+=("")
+    owners+=("")
+  done
+  if [[ $restore_env == "$work/env" ]]; then
+    destinations+=("$ENV_FILE"); sources+=("$restore_env"); modes+=(0600); owners+=(root)
+  fi
+  if [[ -f $work/apns-key.p8 && ! -L $work/apns-key.p8 ]]; then
+    destinations+=("$CONFIG_DIR/AuthKey.p8"); sources+=("$work/apns-key.p8"); modes+=(0640); owners+=(root)
+  fi
+
+  rollback="$(mktemp -d)"
+  retain_rollback=false
+  trap 'rm -rf -- "$work"; if ! $retain_rollback; then rm -rf -- "$rollback"; fi' EXIT
+  systemctl stop usagewidget || die "cannot stop daemon for restore"
+  for i in "${!destinations[@]}"; do
+    path=${destinations[i]}
+    if [[ -e $path || -L $path ]]; then
+      if ! cp -p -- "$path" "$rollback/$i"; then
+        systemctl start usagewidget || die "cannot restart existing daemon"
+        die "cannot preserve restore destination; existing daemon restarted"
+      fi
+    fi
+  done
+
+  retain_rollback=true
+  restore_failed=false
+  for i in "${!destinations[@]}"; do
+    path=${destinations[i]}
+    if [[ -z ${sources[i]} ]]; then
+      rm -f -- "$path" || { restore_failed=true; break; }
+    else
+      install -m "${modes[i]}" -o "${owners[i]}" -g usagewidget "${sources[i]}" "$path" || { restore_failed=true; break; }
+    fi
+  done
+  if $restore_failed || ! systemctl start usagewidget || ! wait_for_health 30; then
+    systemctl stop usagewidget || die "cannot stop failed restore; backup retained at $rollback"
+    for i in "${!destinations[@]}"; do
+      path=${destinations[i]}
+      rm -f -- "$path" || die "cannot roll back restore; backup retained at $rollback"
+      if [[ -e $rollback/$i ]]; then
+        cp -p -- "$rollback/$i" "$path" || die "cannot roll back restore; backup retained at $rollback"
+      fi
+    done
+    systemctl start usagewidget || die "cannot restart original daemon; backup retained at $rollback"
+    wait_for_health 30 || die "original daemon failed health check; backup retained at $rollback"
+    retain_rollback=false
+    die "restored server failed health check"
+  fi
+  retain_rollback=false
+  say "Restore complete"
+)
 
 do_rotate_token() {
   local old new tmp; old="$(read_env USAGEWIDGET_TOKEN)"; new="$(openssl rand -hex 32)"; tmp="$(mktemp "$CONFIG_DIR/env.XXXXXX")"

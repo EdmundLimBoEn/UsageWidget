@@ -13,7 +13,25 @@ CONFIG_DIR="$TEST_DIR/config"
 DATA_DIR="$TEST_DIR/data"
 ENV_FILE="$CONFIG_DIR/env"
 mkdir -p "$TMPDIR" "$CONFIG_DIR" "$DATA_DIR" "$TEST_DIR/archive/nested"
-printf 'database fixture\n' >"$TEST_DIR/archive/usagewidget.db"
+database() {
+  local path=$1 row=$2 version=${3:-3}
+  rm -f -- "$path" "$path-wal" "$path-shm" "$path-journal"
+  python3 - "$ROOT" "$path" "$row" "$version" <<'PYDB'
+import pathlib, re, sqlite3, sys
+root, path, row, version = sys.argv[1:]
+version = int(version)
+source = (pathlib.Path(root) / "server/store.go").read_text()
+with sqlite3.connect(path) as db:
+    db.executescript(re.search(r'const schema = `(.*?)`', source, re.S)[1])
+    for target in range(2, version + 1):
+        migration = re.search(r'if version < ' + str(target) + r' \{.*?tx.Exec\(`(.*?)`\)', source, re.S)[1]
+        db.executescript(migration)
+    db.execute("INSERT INTO schema_migrations VALUES(?, 'fixture')", (version,))
+    db.execute("INSERT INTO settings VALUES('sentinel', ?)", (row,))
+PYDB
+}
+rows() { sqlite3 -readonly "$1" "SELECT value FROM settings WHERE key='sentinel'"; }
+database "$TEST_DIR/archive/usagewidget.db" backup
 printf 'environment fixture\n' >"$TEST_DIR/archive/env"
 printf 'key fixture\n' >"$TEST_DIR/archive/apns-key.p8"
 printf 'private fixture\n' >"$TEST_DIR/private"
@@ -30,10 +48,36 @@ install() {
       *) args+=("$1"); shift ;;
     esac
   done
+  if [[ ${MODE:-} == install-failure && ${args[-1]} == "$CONFIG_DIR/AuthKey.p8" ]]; then return 1; fi
   command install "${args[@]}"
 }
-systemctl() { printf 'systemctl %s\n' "$*" >>"$OPERATIONS"; }
-wait_for_health() { return 0; }
+RUNNING="$TEST_DIR/running"
+MODE=success
+systemctl() {
+  printf 'systemctl %s\n' "$*" >>"$OPERATIONS"
+  case "$1" in
+    stop) printf stopped >"$RUNNING" ;;
+    start)
+      if [[ $MODE == start-failure && $(rows "$(destination)") == backup ]]; then return 1; fi
+      printf running >"$RUNNING"
+      ;;
+  esac
+}
+destination() {
+  local path
+  path="$(read_systemd_env DB_PATH)"
+  path="${path:-$DATA_DIR/usagewidget.db}"
+  [[ $path == /* ]] || path="$DATA_DIR/$path"
+  printf '%s' "$path"
+}
+wait_for_health() {
+  [[ $(cat "$RUNNING") == running ]] || return 1
+  local path
+  path="$(destination)"
+  [[ $(sqlite3 -readonly "$path" 'PRAGMA integrity_check') == ok ]] || return 1
+  [[ -n $(rows "$path") ]] || return 1
+  [[ $MODE != health-failure || $(rows "$path") != backup ]]
+}
 tar() {
   case "$1" in -x*) printf 'extract\n' >>"$OPERATIONS" ;; esac
   command tar "$@"
@@ -41,13 +85,76 @@ tar() {
 
 RESTORE_FILE="$TEST_DIR/normal.tar.gz"
 tar -czf "$RESTORE_FILE" -C "$TEST_DIR/archive" .
+database "$DATA_DIR/usagewidget.db" original
+printf 'original environment\n' >"$ENV_FILE"
+printf 'original key\n' >"$CONFIG_DIR/AuthKey.p8"
+printf running >"$RUNNING"
 : >"$OPERATIONS"
 (do_restore) >"$TEST_DIR/output" 2>&1
-cmp "$TEST_DIR/archive/usagewidget.db" "$DATA_DIR/usagewidget.db"
+[[ $(rows "$DATA_DIR/usagewidget.db") == backup ]]
 cmp "$TEST_DIR/archive/env" "$ENV_FILE"
 cmp "$TEST_DIR/archive/apns-key.p8" "$CONFIG_DIR/AuthKey.p8"
 grep -Fxq 'systemctl stop usagewidget' "$OPERATIONS"
 grep -Fxq 'systemctl start usagewidget' "$OPERATIONS"
+
+# An unclean shutdown leaves the original sentinel in the WAL, not the main file.
+live_database() {
+  database "$DATA_DIR/usagewidget.db" checkpointed
+  python3 - "$DATA_DIR/usagewidget.db" <<'PYDB'
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("UPDATE settings SET value='original' WHERE key='sentinel'")
+db.commit()
+os._exit(0)
+PYDB
+  [[ -s $DATA_DIR/usagewidget.db-wal && -s $DATA_DIR/usagewidget.db-shm ]]
+  printf 'original environment\n' >"$ENV_FILE"
+  printf 'original key\n' >"$CONFIG_DIR/AuthKey.p8"
+  printf running >"$RUNNING"
+}
+restore_result() {
+  set +e
+  (set -e; do_restore) >"$TEST_DIR/output" 2>&1
+  result=$?
+  set -e
+}
+for invalid in text unrelated incomplete future; do
+  live_database
+  mkdir -p "$TEST_DIR/invalid"
+  case "$invalid" in
+    text) printf 'not SQLite\n' >"$TEST_DIR/invalid/usagewidget.db" ;;
+    unrelated) rm -f "$TEST_DIR/invalid/usagewidget.db"; sqlite3 "$TEST_DIR/invalid/usagewidget.db" 'CREATE TABLE unrelated(id)' ;;
+    incomplete) rm -f "$TEST_DIR/invalid/usagewidget.db"; sqlite3 "$TEST_DIR/invalid/usagewidget.db" 'CREATE TABLE schema_migrations(version INTEGER); INSERT INTO schema_migrations VALUES(3)' ;;
+    future) database "$TEST_DIR/invalid/usagewidget.db" future; sqlite3 "$TEST_DIR/invalid/usagewidget.db" 'INSERT INTO schema_migrations VALUES(999, 999)' ;;
+  esac
+  RESTORE_FILE="$TEST_DIR/invalid.tar.gz"
+  tar -czf "$RESTORE_FILE" -C "$TEST_DIR/invalid" .
+  : >"$OPERATIONS"
+  restore_result
+  [[ $result != 0 ]]
+  [[ $(grep -c '^systemctl ' "$OPERATIONS" || true) == 0 ]]
+  [[ $(cat "$RUNNING") == running && $(rows "$DATA_DIR/usagewidget.db") == original ]]
+done
+
+RESTORE_FILE="$TEST_DIR/normal.tar.gz"
+for MODE in install-failure start-failure health-failure success; do
+  live_database
+  : >"$OPERATIONS"
+  restore_result
+  [[ $(cat "$RUNNING") == running ]]
+  if [[ $MODE == success ]]; then
+    [[ $result == 0 && $(rows "$DATA_DIR/usagewidget.db") == backup ]]
+    [[ ! -e $DATA_DIR/usagewidget.db-wal && ! -e $DATA_DIR/usagewidget.db-shm && ! -e $DATA_DIR/usagewidget.db-journal ]]
+    cmp "$TEST_DIR/archive/env" "$ENV_FILE"
+    cmp "$TEST_DIR/archive/apns-key.p8" "$CONFIG_DIR/AuthKey.p8"
+  else
+    [[ $result != 0 && $(rows "$DATA_DIR/usagewidget.db") == original ]]
+    [[ $(cat "$ENV_FILE") == 'original environment' ]]
+    [[ $(cat "$CONFIG_DIR/AuthKey.p8") == 'original key' ]]
+  fi
+done
+MODE=success
 
 assert_rejected() {
   : >"$OPERATIONS"
@@ -83,12 +190,6 @@ assert_rejected fifo
 
 [[ $DEFAULT_BACKUP_DIR == /var/backups/usagewidget ]]
 BACKUP_DIR="$TEST_DIR/backups"
-# Model sqlite3's backup command; archive extraction and installation stay real.
-sqlite3() {
-  local destination=${2#".backup '"}
-  destination=${destination%"'"}
-  cp -- "$1" "$destination"
-}
 for _ in fresh existing; do
   : >"$OPERATIONS"
   do_backup >"$TEST_DIR/output"
@@ -110,22 +211,23 @@ for path_style in plain double single relative escaped unset empty; do
     empty) configured_db="$DATA_DIR/usagewidget.db"; printf 'DB_PATH=\n' ;;
   esac >"$ENV_FILE"
   cp "$ENV_FILE" "$TEST_DIR/expected-env"
-  printf 'obsolete default\n' >"$DATA_DIR/usagewidget.db"
-  printf 'configured database\n' >"$configured_db"
+  database "$DATA_DIR/usagewidget.db" obsolete
+  database "$configured_db" configured 1
   do_backup >"$TEST_DIR/output"
   RESTORE_FILE=$(cat "$TEST_DIR/output")
-  [[ $(command tar -xOzf "$RESTORE_FILE" ./usagewidget.db) == 'configured database' ]]
+  command tar -xOzf "$RESTORE_FILE" ./usagewidget.db >"$TEST_DIR/extracted.db"
+  [[ $(rows "$TEST_DIR/extracted.db") == configured ]]
 
   # Restore must use the archived environment even when the current one differs.
   printf 'DB_PATH="%s/current database.db"\n' "$TEST_DIR" >"$ENV_FILE"
-  printf 'current database\n' >"$TEST_DIR/current database.db"
-  printf 'changed since backup\n' >"$configured_db"
+  database "$TEST_DIR/current database.db" current
+  database "$configured_db" changed
   (do_restore) >"$TEST_DIR/output" 2>&1
-  [[ $(cat "$configured_db") == 'configured database' ]]
-  [[ $(cat "$TEST_DIR/current database.db") == 'current database' ]]
+  [[ $(rows "$configured_db") == configured ]]
+  [[ $(rows "$TEST_DIR/current database.db") == current ]]
   cmp "$TEST_DIR/expected-env" "$ENV_FILE"
   if [[ $configured_db != "$DATA_DIR/usagewidget.db" ]]; then
-    [[ $(cat "$DATA_DIR/usagewidget.db") == 'obsolete default' ]]
+    [[ $(rows "$DATA_DIR/usagewidget.db") == obsolete ]]
   fi
 done
 
@@ -134,6 +236,6 @@ printf 'DB_PATH="%s/current database.db"\n' "$TEST_DIR" >"$ENV_FILE"
 RESTORE_FILE="$TEST_DIR/database-only.tar.gz"
 tar -czf "$RESTORE_FILE" -C "$TEST_DIR/archive" usagewidget.db
 (do_restore) >"$TEST_DIR/output" 2>&1
-cmp "$TEST_DIR/archive/usagewidget.db" "$TEST_DIR/current database.db"
+[[ $(rows "$TEST_DIR/current database.db") == backup ]]
 
 echo 'restore tests passed'
