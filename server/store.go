@@ -441,6 +441,11 @@ func (s *Store) SaveSnapshotWithForecasts(snap *Snapshot) error {
 			}
 			for wi := range p.Windows {
 				w := &p.Windows[wi]
+				if w.ResetsAt != nil && !w.ResetsAt.After(snap.FetchedAt) {
+					w.Forecast = nil
+					w.PaceForecast = nil
+					continue
+				}
 				pace := w.PaceForecast
 				if pace == nil && w.ResetsAt != nil && w.WindowLabel != "" {
 					pace = paceProjection(w.UsedPercent, *w.ResetsAt, w.WindowLabel, snap.FetchedAt)

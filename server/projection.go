@@ -11,7 +11,7 @@ import (
 // Returns nil when the window label is unrecognized or pace cannot be computed.
 func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string, now time.Time) *WindowForecast {
 	windowDur, ok := gaugeWindowDuration(windowLabel)
-	if !ok {
+	if !ok || !resetsAt.After(now) {
 		return nil
 	}
 	resetIn := resetsAt.Sub(now)

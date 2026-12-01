@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -101,5 +102,58 @@ func TestSnapshotAndSamplesRollbackTogether(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("samples committed after snapshot rollback: %d", count)
+	}
+}
+
+func TestSaveSnapshotWithForecastsWindowExpiry(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name         string
+		offset       time.Duration
+		wantForecast bool
+		wantSamples  int
+	}{
+		{"expired", -time.Hour, false, 0},
+		{"at reset", 0, false, 0},
+		{"active", time.Hour, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := OpenStore(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			reset := now.Add(tc.offset)
+			body := fmt.Sprintf(`{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","utilization":0.5,"used":50,"limit":100,"resetsAt":%q,"windowSeconds":18000,"label":"Session"}}}}}`, reset.Format(time.RFC3339))
+			snap, err := Normalize([]byte(body), 5, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+				t.Fatal(err)
+			}
+			_, payload, ok, err := store.LatestSnapshot()
+			if err != nil || !ok {
+				t.Fatalf("latest: %v %v", ok, err)
+			}
+			var got Snapshot
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			w := got.Providers[0].Windows[0]
+			if w.UsedPercent != 50 || w.RemainingPercent != 50 {
+				t.Errorf("usage changed: %+v", w)
+			}
+			if (w.Forecast != nil) != tc.wantForecast {
+				t.Errorf("forecast=%+v, want forecast=%v", w.Forecast, tc.wantForecast)
+			}
+			var count int
+			if err := store.db.QueryRow(`SELECT COUNT(*) FROM window_samples`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != tc.wantSamples {
+				t.Errorf("sample count=%d, want %d", count, tc.wantSamples)
+			}
+		})
 	}
 }
