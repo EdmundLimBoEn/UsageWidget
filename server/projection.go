@@ -155,14 +155,7 @@ func preferForecast(pace, history *WindowForecast, resetsAt time.Time) *WindowFo
 			history.Source = "history"
 		}
 		if history.ExhaustsBeforeReset == pace.ExhaustsBeforeReset {
-			if history.ExhaustsBeforeReset {
-				history.Annotation = joinAnnotationParts("resets "+formatDurationShort(resetsAt.Sub(history.ComputedAt)), paceAnnotationFromHistory(history))
-			} else if pace.Annotation != "" {
-				history.Annotation = pace.Annotation
-			}
-			if pace.ProjectedPercentAtReset != nil {
-				history.ProjectedPercentAtReset = pace.ProjectedPercentAtReset
-			}
+			history.Annotation = joinAnnotationParts("resets "+formatDurationShort(resetsAt.Sub(history.ComputedAt)), paceAnnotationFromHistory(history))
 		} else if history.Annotation == "" {
 			history.Annotation = paceAnnotationFromHistory(history)
 		}
