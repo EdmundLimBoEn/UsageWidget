@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -250,6 +251,9 @@ func loadECPrivateKey(path string) (*ecdsa.PrivateKey, error) {
 	key, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok {
 		return nil, fmt.Errorf("key is %T, want ECDSA", parsed)
+	}
+	if key.Curve != elliptic.P256() {
+		return nil, errors.New("key must use P-256")
 	}
 	return key, nil
 }

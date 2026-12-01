@@ -235,40 +235,60 @@ func TestNoopNotifierMode(t *testing.T) {
 }
 
 func TestNewNotifierLoadsP8(t *testing.T) {
-	key := testKey(t)
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatalf("marshal pkcs8: %v", err)
-	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	path := filepath.Join(t.TempDir(), "AuthKey.p8")
-	if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
-		t.Fatalf("write p8: %v", err)
-	}
+	for _, tc := range []struct {
+		name    string
+		curve   elliptic.Curve
+		enabled bool
+	}{
+		{"P-256", elliptic.P256(), true},
+		{"P-384", elliptic.P384(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			if err != nil {
+				t.Fatalf("generate key: %v", err)
+			}
+			der, err := x509.MarshalPKCS8PrivateKey(key)
+			if err != nil {
+				t.Fatalf("marshal pkcs8: %v", err)
+			}
+			pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+			path := filepath.Join(t.TempDir(), "AuthKey.p8")
+			if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
+				t.Fatalf("write p8: %v", err)
+			}
 
-	cfg := Config{
-		APNsKeyPath:  path,
-		APNsKeyID:    "KEYID",
-		APNsTeamID:   "TEAMID",
-		APNsBundleID: "systems.edmundlim.UsageWidget",
-		APNsEnv:      "production",
-	}
-	n, err := NewNotifier(cfg)
-	if err != nil {
-		t.Fatalf("NewNotifier: %v", err)
-	}
-	client, ok := n.(*apnsClient)
-	if !ok {
-		t.Fatalf("expected apnsClient, got %T", n)
-	}
-	if client.host != "api.push.apple.com" {
-		t.Fatalf("host=%s, want production host", client.host)
-	}
-	if !client.Enabled() {
-		t.Fatal("real APNs client must report enabled")
-	}
-	if _, err := client.providerToken(); err != nil {
-		t.Fatalf("providerToken from loaded key: %v", err)
+			cfg := Config{
+				APNsKeyPath:  path,
+				APNsKeyID:    "KEYID",
+				APNsTeamID:   "TEAMID",
+				APNsBundleID: "systems.edmundlim.UsageWidget",
+				APNsEnv:      "production",
+			}
+			n, err := NewNotifier(cfg)
+			if !tc.enabled {
+				if err == nil || n != nil {
+					t.Fatal("unsupported curve must fail notifier initialization")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewNotifier: %v", err)
+			}
+			client, ok := n.(*apnsClient)
+			if !ok {
+				t.Fatalf("expected apnsClient, got %T", n)
+			}
+			if client.host != "api.push.apple.com" {
+				t.Fatalf("host=%s, want production host", client.host)
+			}
+			if !client.Enabled() {
+				t.Fatal("real APNs client must report enabled")
+			}
+			if _, err := client.providerToken(); err != nil {
+				t.Fatalf("providerToken from loaded key: %v", err)
+			}
+		})
 	}
 }
 
