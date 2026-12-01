@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -787,6 +788,14 @@ type deviceResponse struct {
 	WidgetToken string `json:"widgetToken"`
 }
 
+func validDeviceToken(token *string) bool {
+	if token == nil {
+		return true
+	}
+	_, err := hex.DecodeString(*token)
+	return err == nil
+}
+
 func (a *API) handlePostDevice(w http.ResponseWriter, r *http.Request) {
 	var req deviceRequest
 	if !decodeAPIRequest(w, r, &req) {
@@ -803,17 +812,22 @@ func (a *API) handlePostDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !validDeviceToken(req.APNsToken) || !validDeviceToken(req.WidgetToken) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid device token"})
+		return
+	}
+
 	if err := a.store.upsertDevice(req.DeviceID, req.APNsToken, req.WidgetToken); err != nil {
 		if errors.Is(err, ErrDeviceLimit) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "device registration failed"})
 		return
 	}
 	device, _, err := a.store.GetDevice(req.DeviceID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "device registration failed"})
 		return
 	}
 	writeJSON(w, http.StatusOK, deviceResponse{DeviceID: req.DeviceID, APNsToken: device.APNsToken, WidgetToken: device.WidgetToken})
