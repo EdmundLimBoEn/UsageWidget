@@ -82,6 +82,41 @@ func TestNormalizeLimitsV1CursorAndFiltersNoise(t *testing.T) {
 	}
 }
 
+func TestNormalizeLimitsV1ProviderAliasPrecedence(t *testing.T) {
+	const twenty = `{"resources":{"session":{"unit":"percent","used":20,"limit":100}}}`
+	const eighty = `{"resources":{"session":{"unit":"percent","used":80,"limit":100}}}`
+	const stale = `{"stale":true,"resources":{}}`
+	fetchedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, id, first, second string
+		want                    float64
+	}{
+		{"canonical", "codex", `"codex":` + twenty, `"codex_cli":` + eighty, 20},
+		{"canonical without windows", "codex", `"codex":` + stale, `"codex_cli":` + eighty, 80},
+		{"alias without windows", "codex", `"codex":` + twenty, `"codex_cli":` + stale, 20},
+		{"aliases only", "cursor", `"cursor_ai":` + twenty, `"cursor_ide":` + eighty, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, entries := range []string{tc.first + "," + tc.second, tc.second + "," + tc.first} {
+				body := `{"schema":"crossusage.limits.v1","providers":{` + entries + `}}`
+				for i := 0; i < 100; i++ {
+					snap, err := Normalize([]byte(body), 5, fetchedAt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(snap.Providers) != 1 {
+						t.Fatalf("expected exactly one provider, got %+v", snap.Providers)
+					}
+					p := snap.Providers[0]
+					if p.ID != tc.id || len(p.Windows) != 1 || p.Windows[0].UsedPercent != tc.want {
+						t.Fatalf("pass %d: expected %s at %g%%, got %+v", i, tc.id, tc.want, p)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestNormalizeDropsProvidersWithoutWindows(t *testing.T) {
 	body := `{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","used":10,"limit":100,"utilization":0.1,"label":"Session"}}},"noise":{"resources":{}}}}`
 	snap, err := Normalize([]byte(body), 5, time.Now().UTC())
