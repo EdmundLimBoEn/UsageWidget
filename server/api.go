@@ -157,6 +157,10 @@ func readinessCheck(id, title, status, detail string, core bool) ReadinessCheck 
 	return ReadinessCheck{ID: id, Title: title, Status: status, Detail: detail, Core: core}
 }
 
+func isFresh(age, freshLimit time.Duration) bool {
+	return age >= 0 && age <= freshLimit
+}
+
 func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, error) {
 	var checks []ReadinessCheck
 	version, dbErr := a.store.SchemaVersion()
@@ -183,8 +187,8 @@ func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, erro
 	}
 	if lastSuccess == nil {
 		checks = append(checks, readinessCheck("collector", "Collector freshness", "fail", "No successful poll has been recorded", true))
-	} else if now.Sub(*lastSuccess) > freshLimit {
-		checks = append(checks, readinessCheck("collector", "Collector freshness", "fail", "The latest successful poll is too old", true))
+	} else if !isFresh(now.Sub(*lastSuccess), freshLimit) {
+		checks = append(checks, readinessCheck("collector", "Collector freshness", "fail", "The latest successful poll is outside the freshness window", true))
 	} else {
 		checks = append(checks, readinessCheck("collector", "Collector freshness", "pass", "A recent poll succeeded", true))
 	}
@@ -197,7 +201,7 @@ func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, erro
 		switch {
 		case decodeErr != nil:
 			checks = append(checks, readinessCheck("snapshot", "Latest snapshot", "fail", "The stored snapshot cannot be decoded", true))
-		case snap.Stale || now.Sub(fetched) > freshLimit:
+		case snap.Stale || !isFresh(now.Sub(fetched), freshLimit):
 			checks = append(checks, readinessCheck("snapshot", "Latest snapshot", "fail", "The latest snapshot is stale", true))
 		default:
 			checks = append(checks, readinessCheck("snapshot", "Latest snapshot", "pass", "The latest snapshot is current", true))
@@ -474,7 +478,7 @@ func (a *API) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	if freshLimit < 10*time.Minute {
 		freshLimit = 10 * time.Minute
 	}
-	if snap.Stale || time.Since(fetchedAt) > freshLimit {
+	if snap.Stale || !isFresh(time.Since(fetchedAt), freshLimit) {
 		snap.Stale = true
 		clearForecasts(&snap)
 	}

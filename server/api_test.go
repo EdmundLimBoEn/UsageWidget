@@ -818,6 +818,7 @@ func TestSnapshotFreshnessFlag(t *testing.T) {
 		interval               int
 		storedStale, wantStale bool
 	}{
+		{"future", -30 * time.Minute, 5, false, true},
 		{"fresh", time.Minute, 5, false, false},
 		{"aged", 11 * time.Minute, 5, false, true},
 		{"minimum freshness", 9 * time.Minute, 1, false, false},
@@ -832,7 +833,14 @@ func TestSnapshotFreshnessFlag(t *testing.T) {
 				t.Fatal(err)
 			}
 			fetchedAt := time.Now().UTC().Add(-tc.age)
-			payload, err := json.Marshal(Snapshot{FetchedAt: fetchedAt, Stale: tc.storedStale})
+			payload, err := json.Marshal(Snapshot{
+				FetchedAt: fetchedAt,
+				Stale:     tc.storedStale,
+				Providers: []Provider{{ID: "codex", Name: "Codex", Windows: []Window{{
+					ID: "codex.primary", Key: "primary", Title: "5h",
+					Forecast: &WindowForecast{ComputedAt: fetchedAt},
+				}}}},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -848,7 +856,53 @@ func TestSnapshotFreshnessFlag(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.Stale != tc.wantStale {
-				t.Fatalf("stale = %v, want %v", got.Stale, tc.wantStale)
+				t.Errorf("stale = %v, want %v", got.Stale, tc.wantStale)
+			}
+			if len(got.Providers) != 1 || len(got.Providers[0].Windows) != 1 {
+				t.Fatalf("expected stored window, got %+v", got.Providers)
+			}
+			if hasForecast := got.Providers[0].Windows[0].Forecast != nil; hasForecast == tc.wantStale {
+				t.Errorf("forecast present = %v, want %v", hasForecast, !tc.wantStale)
+			}
+		})
+	}
+}
+
+func TestReadinessPollAndSnapshotFreshness(t *testing.T) {
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{"future", -30 * time.Minute, "fail"},
+		{"zero age", 0, "pass"},
+		{"exactly fresh limit", 10 * time.Minute, "pass"},
+		{"expired", 10*time.Minute + time.Second, "fail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, store := newTestAPI(t)
+			at := now.Add(-tc.age)
+			api.RecordPollOutcome(PollResult{PolledAt: at, Success: true})
+			payload, err := json.Marshal(Snapshot{FetchedAt: at})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveSnapshot(at, payload); err != nil {
+				t.Fatal(err)
+			}
+			result, err := api.readiness("phone", now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			statuses := make(map[string]string)
+			for _, check := range result.Checks {
+				statuses[check.ID] = check.Status
+			}
+			for _, id := range []string{"collector", "snapshot"} {
+				if statuses[id] != tc.want {
+					t.Errorf("%s status = %q, want %q", id, statuses[id], tc.want)
+				}
 			}
 		})
 	}
