@@ -40,11 +40,16 @@ func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string,
 					remainingPct := 100 - usedPercent
 					minutesTo100 := remainingPct / pctPerMinute
 					if minutesTo100 > 0 {
-						d := time.Duration(minutesTo100 * float64(time.Minute))
-						exhaustAt := now.Add(d).UTC()
-						forecast.EstimatedExhaustionAt = exhaustAt
-						forecast.ExhaustsBeforeReset = resetIn > 0 && d <= resetIn
-						if resetIn > 0 && d > resetIn {
+						nanosTo100 := minutesTo100 * float64(time.Minute)
+						// float64(math.MaxInt64) rounds up to 2^63, so the bound is exclusive.
+						representable := nanosTo100 < float64(math.MaxInt64)
+						var d time.Duration
+						if representable {
+							d = time.Duration(nanosTo100)
+							forecast.EstimatedExhaustionAt = now.Add(d).UTC()
+							forecast.ExhaustsBeforeReset = resetIn > 0 && d <= resetIn
+						}
+						if resetIn > 0 && (!representable || d > resetIn) {
 							projectedPct := usedPercent + pctPerMinute*resetIn.Minutes()
 							n := int(math.Round(projectedPct))
 							if n < 0 {
@@ -74,7 +79,7 @@ func paceProjection(usedPercent float64, resetsAt time.Time, windowLabel string,
 		return nil
 	}
 	if forecast.EstimatedExhaustionAt.IsZero() && resetIn > 0 {
-		// Still useful to surface reset-only annotation when pace is unavailable.
+		// Use reset as the fallback when no representable exhaustion time is available.
 		forecast.EstimatedExhaustionAt = resetsAt.UTC()
 	}
 	return forecast
