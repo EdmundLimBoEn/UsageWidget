@@ -413,3 +413,47 @@ func TestPruneWindowSamplesNanosecondCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestCapWindowSamplesFractionalSeconds(t *testing.T) {
+	store := openTestStore(t)
+	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	reset := base.Add(time.Hour)
+	halfSecond := base.Add(500 * time.Millisecond)
+	times := []time.Time{base, halfSecond}
+	for i := 1; i <= 498; i++ {
+		times = append(times, base.Add(time.Duration(i)*time.Second))
+	}
+	for _, at := range times {
+		if _, err := store.db.Exec("INSERT INTO window_samples(provider_id, window_id, reset_epoch, sampled_at, used_percent) VALUES(?,?,?,?,?)",
+			"codex", "codex.primary", reset.Format(time.RFC3339), at.Format(time.RFC3339Nano), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := Snapshot{
+		FetchedAt: base.Add(499 * time.Second),
+		Providers: []Provider{{ID: "codex", Windows: []Window{{
+			ID: "codex.primary", ResetsAt: &reset, UsedPercent: 10,
+		}}}},
+	}
+	if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 500 {
+		t.Fatalf("retained %d samples, want 500", count)
+	}
+	for _, tc := range []struct {
+		at   time.Time
+		want int
+	}{{base, 0}, {halfSecond, 1}} {
+		if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples WHERE sampled_at=?", tc.at.Format(time.RFC3339Nano)).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != tc.want {
+			t.Errorf("sample %s: count=%d, want %d", tc.at.Format(time.RFC3339Nano), count, tc.want)
+		}
+	}
+}
