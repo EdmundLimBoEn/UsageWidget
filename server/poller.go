@@ -226,11 +226,10 @@ func (p *Poller) pollOnceUnlocked(ctx context.Context) (result PollResult) {
 		return result
 	}
 
+	result.SnapshotChanged = changed
 	processed, err := p.engine.ProcessDetailed(snapshot, settings, result.PolledAt)
 	if err != nil {
 		log.Printf("poller: process events: %v", err)
-		result.Success = true
-		result.SnapshotChanged = changed
 		result.Error = err.Error()
 		return result
 	}
@@ -241,7 +240,6 @@ func (p *Poller) pollOnceUnlocked(ctx context.Context) (result PollResult) {
 	}
 	result.Success = true
 	result.Events = len(processed.Emitted)
-	result.SnapshotChanged = changed
 	return result
 }
 
