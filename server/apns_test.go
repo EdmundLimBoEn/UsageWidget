@@ -133,6 +133,83 @@ func TestInvalidProviderTokenRefreshesAndRetriesOnce(t *testing.T) {
 	}
 }
 
+func TestConcurrentInvalidProviderTokenReusesRenewedToken(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	type attempt struct {
+		path, authorization string
+		reject              chan struct{}
+	}
+	attempts := make(chan attempt)
+	client := &apnsClient{
+		key: testKey(t), keyID: "K", teamID: "T", bundleID: "bundle", host: "apns.test",
+		http: &http.Client{Transport: apnsRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			a := attempt{req.URL.Path, req.Header.Get("authorization"), make(chan struct{})}
+			select {
+			case attempts <- a:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+			select {
+			case <-a.reject:
+				return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(`{"reason":"InvalidProviderToken"}`))}, nil
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		})},
+	}
+	next := func(path string) attempt {
+		t.Helper()
+		select {
+		case a := <-attempts:
+			if a.path != "/3/device/"+path {
+				t.Fatalf("unexpected request path: %s", a.path)
+			}
+			return a
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for APNs attempt")
+			return attempt{}
+		}
+	}
+	done := make(chan error, 2)
+	go func() { done <- client.SendWidgetRefresh(ctx, "abcd") }()
+	first := next("abcd")
+	go func() { done <- client.SendWidgetRefresh(ctx, "1234") }()
+	second := next("1234")
+	if first.authorization == "" || first.authorization != second.authorization {
+		t.Fatal("initial requests must share the cached token")
+	}
+
+	close(first.reject)
+	firstRetry := next("abcd")
+	if firstRetry.authorization == first.authorization {
+		t.Fatal("first rejection must renew the token")
+	}
+	close(second.reject)
+	secondRetry := next("1234")
+	if secondRetry.authorization != firstRetry.authorization {
+		t.Fatal("delayed rejection discarded the renewed token")
+	}
+
+	// Reject both retries to verify neither request attempts a third send.
+	close(firstRetry.reject)
+	close(secondRetry.reject)
+	for range 2 {
+		select {
+		case err := <-done:
+			var apnsErr *APNSError
+			if !errors.As(err, &apnsErr) || apnsErr.Reason != "InvalidProviderToken" {
+				t.Fatalf("expected retry rejection to be returned: %v", err)
+			}
+		case <-attempts:
+			t.Fatal("unexpected third attempt")
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for sends to finish")
+		}
+	}
+}
+
 func TestAPNSErrorTerminalDeviceTokenClassification(t *testing.T) {
 	if !(&APNSError{Reason: "Unregistered"}).TerminalDeviceToken() {
 		t.Fatal("Unregistered must clear a device token")
