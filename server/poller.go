@@ -52,12 +52,22 @@ type Poller struct {
 	notifier Notifier
 	api      *API
 
+	lifetime context.Context
+	cancel   context.CancelFunc
 	mu       sync.Mutex
 	inFlight *pollCall
 }
 
 func NewPoller(store *Store, source UsageSource, notifier Notifier, api *API) *Poller {
+	return NewPollerWithContext(context.Background(), store, source, notifier, api)
+}
+
+// NewPollerWithContext binds shared polls to the daemon's lifetime.
+func NewPollerWithContext(ctx context.Context, store *Store, source UsageSource, notifier Notifier, api *API) *Poller {
+	lifetime, cancel := context.WithCancel(ctx)
 	return &Poller{
+		lifetime: lifetime,
+		cancel:   cancel,
 		store:    store,
 		source:   source,
 		engine:   NewEventEngine(store),
@@ -67,7 +77,8 @@ func NewPoller(store *Store, source UsageSource, notifier Notifier, api *API) *P
 }
 
 func (p *Poller) Run(ctx context.Context) {
-	for {
+	defer p.stopAndJoin()
+	for ctx.Err() == nil {
 		cycleStarted := time.Now()
 		result := p.PollNow(ctx)
 		if !result.Success && result.retryable {
@@ -87,6 +98,18 @@ func (p *Poller) Run(ctx context.Context) {
 		if !waitUntil(ctx, next) {
 			return
 		}
+	}
+}
+
+// Stop admission before capturing the in-flight call, including polls started
+// by HTTP callers while the scheduler was idle.
+func (p *Poller) stopAndJoin() {
+	p.mu.Lock()
+	p.cancel()
+	call := p.inFlight
+	p.mu.Unlock()
+	if call != nil {
+		<-call.done
 	}
 }
 
@@ -135,6 +158,10 @@ func (c *pollCall) wait(ctx context.Context) PollResult {
 // PollNow runs one poll cycle. Concurrent callers share the in-flight result.
 func (p *Poller) PollNow(ctx context.Context) PollResult {
 	p.mu.Lock()
+	if err := p.lifetime.Err(); err != nil {
+		p.mu.Unlock()
+		return PollResult{Error: err.Error()}
+	}
 	if call := p.inFlight; call != nil {
 		p.mu.Unlock()
 		return call.wait(ctx)
@@ -143,7 +170,7 @@ func (p *Poller) PollNow(ctx context.Context) PollResult {
 	p.inFlight = call
 	p.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sharedPollTimeout)
+		ctx, cancel := context.WithTimeout(p.lifetime, sharedPollTimeout)
 		defer cancel()
 		call.result = p.pollOnceUnlocked(ctx)
 		p.mu.Lock()

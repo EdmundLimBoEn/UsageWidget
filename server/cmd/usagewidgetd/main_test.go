@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestServeFailureExitsNonzero(t *testing.T) {
@@ -44,4 +46,18 @@ func TestGracefulShutdownExitsZero(t *testing.T) {
 	if code := serveUntilShutdown(ctx, stop, []*http.Server{{}}, []net.Listener{listener}, pollDone); code != 0 {
 		t.Fatalf("graceful shutdown returned exit code %d", code)
 	}
+}
+
+func TestShutdownBoundsPollJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		started := time.Now()
+		if code := serveUntilShutdown(ctx, stop, nil, nil, make(chan struct{})); code == 0 {
+			t.Fatal("unfinished poll returned a successful process exit code")
+		}
+		if elapsed := time.Since(started); elapsed != 10*time.Second {
+			t.Fatalf("poll join took %v, want 10s", elapsed)
+		}
+	})
 }
