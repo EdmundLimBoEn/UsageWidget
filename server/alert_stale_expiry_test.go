@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -142,29 +143,41 @@ func TestPendingSelectionExpiresResetButPreservesOtherAlerts(t *testing.T) {
 }
 
 func TestDispatchRechecksResetAfterEarlierSend(t *testing.T) {
-	store := openTestStore(t)
-	if err := store.UpsertDevice("phone", "fixture", ""); err != nil {
-		t.Fatal(err)
-	}
-	reset := time.Now().Add(250 * time.Millisecond)
-	if err := store.enqueueAlert(Event{Key: "first", Type: "credits_increase", ProviderID: "codex"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.enqueueAlert(Event{Key: "expires-during-dispatch", Type: "danger_threshold", ProviderID: "codex", ResetsAt: &reset}); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	n := terminalFailureNotifier{fail: func(string) error {
-		calls++
-		time.Sleep(time.Until(reset.Add(time.Millisecond)))
-		return nil
-	}}
-	result := NewPoller(store, nil, n, nil).dispatch(context.Background(), false)
-	if calls != 1 || result.Delivery.Alerts.Attempted != 1 {
-		t.Fatalf("expired alert sent after earlier send: calls=%d result=%+v", calls, result)
-	}
-	pending, err := store.pendingAlerts()
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("queue after dispatch=%d err=%v", len(pending), err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		store := openTestStore(t)
+		if err := store.UpsertDevice("phone", "fixture", ""); err != nil {
+			t.Fatal(err)
+		}
+		reset := time.Now().Add(250 * time.Millisecond)
+		if err := store.enqueueAlert(Event{Key: "first", Type: "credits_increase", ProviderID: "codex"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.enqueueAlert(Event{Key: "expires-during-dispatch", Type: "danger_threshold", ProviderID: "codex", ResetsAt: &reset}); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		n := terminalFailureNotifier{fail: func(string) error {
+			calls++
+			if !time.Now().Before(reset) {
+				t.Fatal("alert expired before first send")
+			}
+			var count int
+			if err := store.db.QueryRow("SELECT count(*) FROM pending_alerts").Scan(&count); err != nil || count != 2 {
+				t.Fatalf("pending at first send=%d, want 2, err=%v", count, err)
+			}
+			time.Sleep(time.Until(reset))
+			if time.Now().Before(reset) {
+				t.Fatal("alert did not expire during first send")
+			}
+			return nil
+		}}
+		result := NewPoller(store, nil, n, nil).dispatch(context.Background(), false)
+		if calls != 1 || result.Delivery.Alerts.Attempted != 1 {
+			t.Fatalf("expired alert sent after earlier send: calls=%d result=%+v", calls, result)
+		}
+		var count int
+		if err := store.db.QueryRow("SELECT count(*) FROM pending_alerts").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("queue after dispatch=%d err=%v", count, err)
+		}
+	})
 }
