@@ -476,7 +476,7 @@ do_restore() (
   [[ -f $RESTORE_FILE ]] || die "backup archive not found"
   if tar -tzf "$RESTORE_FILE" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then die "backup contains unsafe paths"; fi
   need sqlite3
-  local listing db_path restore_env="$ENV_FILE" suffix path i
+  local listing db_path archived_db_path restore_env="$ENV_FILE" suffix path i
   local -a destinations sources modes owners
   listing="$(tar -tvf "$RESTORE_FILE")" || die "cannot list backup archive"
   if grep -qvE '^[-d]' <<<"$listing"; then die "backup contains unsupported entry types"; fi
@@ -490,9 +490,15 @@ do_restore() (
   mv -- "$work/usagewidget.db" "$staged/database"
   validate_restore_database "$staged/database" || die "backup database is invalid or has an unsupported schema"
   [[ -f $work/env && ! -L $work/env ]] && restore_env="$work/env"
-  db_path="$(ENV_FILE="$restore_env" read_systemd_env DB_PATH || true)"
+  db_path="$(read_systemd_env DB_PATH)" || die "cannot read database path from $ENV_FILE"
   db_path="${db_path:-$DATA_DIR/usagewidget.db}"
   [[ $db_path == /* ]] || db_path="$DATA_DIR/$db_path"
+  if [[ $restore_env == "$work/env" ]]; then
+    archived_db_path="$(ENV_FILE="$restore_env" read_systemd_env DB_PATH)" || die "cannot read database path from backup environment"
+    archived_db_path="${archived_db_path:-$DATA_DIR/usagewidget.db}"
+    [[ $archived_db_path == /* ]] || archived_db_path="$DATA_DIR/$archived_db_path"
+    [[ $archived_db_path == "$db_path" ]] || die "backup database path does not match receiving installation"
+  fi
   destinations=("$db_path")
   sources=("$staged/database")
   modes=(0600)
