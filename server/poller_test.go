@@ -272,4 +272,8 @@ func TestDispatchRefreshesWidgetWhenAlertPreparationFails(t *testing.T) {
 		result.Delivery.WidgetRefresh.Succeeded != 1 {
 		t.Fatalf("delivery=%+v", result)
 	}
+	if phase := result.WidgetPhase; phase.Status != DeliveryOK || phase.Detail != "" ||
+		phase.Count != (DeliveryCount{Attempted: 1, Succeeded: 1}) {
+		t.Fatalf("widget phase=%+v", phase)
+	}
 }

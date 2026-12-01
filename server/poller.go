@@ -236,7 +236,7 @@ func (p *Poller) pollOnceUnlocked(ctx context.Context) (result PollResult) {
 
 	delivery := p.dispatch(ctx, changed)
 	if p.api != nil && changed {
-		p.api.RecordWidgetDelivery(delivery.Delivery.WidgetRefresh, delivery.Status, delivery.Detail)
+		p.api.RecordWidgetDelivery(delivery.WidgetPhase)
 	}
 	result.Success = true
 	result.Events = len(processed.Emitted)
@@ -293,16 +293,24 @@ func (p *Poller) preserveLastKnownProviderUsage(snapshot *Snapshot) {
 	}
 }
 
+type widgetDeliveryPhase struct {
+	Count  DeliveryCount
+	Status DeliveryStatus
+	Detail string
+}
+
 type dispatchResult struct {
-	Delivery DeliveryResult
-	Status   DeliveryStatus
-	Detail   string
+	WidgetPhase widgetDeliveryPhase
+	Delivery    DeliveryResult
+	Status      DeliveryStatus
+	Detail      string
 }
 
 func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
-	result := dispatchResult{Status: DeliverySkipped}
+	result := dispatchResult{Status: DeliverySkipped, WidgetPhase: widgetDeliveryPhase{Status: DeliverySkipped}}
 	if status, ok := p.notifier.(notifierStatus); ok && !status.Enabled() {
 		result.Detail = "APNs disabled"
+		result.WidgetPhase.Detail = result.Detail
 		return result
 	}
 	devices, err := p.store.ListDevices()
@@ -310,6 +318,8 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 		log.Printf("poller: list devices: %v", err)
 		result.Status = DeliveryWarning
 		result.Detail = err.Error()
+		result.WidgetPhase.Status = result.Status
+		result.WidgetPhase.Detail = result.Detail
 		return result
 	}
 
@@ -352,6 +362,18 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 			}
 			result.Delivery.WidgetRefresh.Succeeded++
 		}
+	}
+
+	count := result.Delivery.WidgetRefresh
+	result.WidgetPhase.Count = count
+	switch {
+	case count.Attempted == 0:
+		result.WidgetPhase.Detail = "no eligible APNs tokens"
+	case count.Failed > 0:
+		result.WidgetPhase.Status = DeliveryWarning
+		result.WidgetPhase.Detail = fmt.Sprintf("%d of %d deliveries failed", count.Failed, count.Attempted)
+	default:
+		result.WidgetPhase.Status = DeliveryOK
 	}
 
 	if result.Status == DeliveryWarning {
