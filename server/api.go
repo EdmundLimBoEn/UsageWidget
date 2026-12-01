@@ -239,7 +239,8 @@ func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, erro
 	if hasTest {
 		test = &ReadinessTestResponse{AttemptedAt: result.AttemptedAt, AlertAttempted: result.AlertAttempted, AlertAccepted: result.AlertAccepted, WidgetAttempted: result.WidgetAttempted, WidgetAccepted: result.WidgetAccepted, AcceptanceNote: "APNs acceptance does not prove iOS displayed the notification."}
 	}
-	testPass := hasTest && result.AlertAccepted && result.WidgetAccepted && now.Sub(result.AttemptedAt) <= 15*time.Minute
+	age := now.Sub(result.AttemptedAt)
+	testPass := hasTest && result.AlertAccepted && result.WidgetAccepted && age >= 0 && age <= 15*time.Minute
 	if testPass {
 		checks = append(checks, readinessCheck("delivery_test", "Recent device test", "pass", "APNs accepted a test for this device in the last 15 minutes", true))
 	} else if hasTest {

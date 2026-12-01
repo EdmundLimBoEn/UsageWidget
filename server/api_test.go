@@ -931,6 +931,53 @@ func TestDeviceRegistrationStorageErrorDoesNotDiscloseToken(t *testing.T) {
 	}
 }
 
+func TestReadinessDeliveryTestAge(t *testing.T) {
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	api, store := newTestAPI(t)
+	if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
+		t.Fatal(err)
+	}
+	device, found, err := store.GetDevice("phone")
+	if err != nil || !found {
+		t.Fatalf("device not found: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{"clock rollback", -time.Hour, "fail"},
+		{"future by one nanosecond", -time.Nanosecond, "fail"},
+		{"zero age", 0, "pass"},
+		{"exactly fifteen minutes", 15 * time.Minute, "pass"},
+		{"expired by one nanosecond", 15*time.Minute + time.Nanosecond, "fail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := store.SaveDeviceTestResult(device, DeviceTestResult{
+				DeviceID: device.DeviceID, AttemptedAt: now.Add(-tc.age),
+				AlertAttempted: true, AlertAccepted: true,
+				WidgetAttempted: true, WidgetAccepted: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := api.readiness(device.DeviceID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, check := range result.Checks {
+				if check.ID == "delivery_test" {
+					if check.Status != tc.want {
+						t.Fatalf("delivery test status = %s, want %s", check.Status, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("delivery test check missing")
+		})
+	}
+}
+
 func TestReadinessChecksStoredSchemaVersion(t *testing.T) {
 	for _, version := range []int{CurrentSchemaVersion - 1, CurrentSchemaVersion, CurrentSchemaVersion + 1} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
