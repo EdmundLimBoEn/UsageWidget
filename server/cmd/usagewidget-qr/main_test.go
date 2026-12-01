@@ -28,6 +28,7 @@ func TestQRProcess(t *testing.T) {
 func TestTokenSources(t *testing.T) {
 	const token = "test-only-token-0123456789abcdef0123456789"
 	t.Setenv("USAGEWIDGET_QR_TEST_PROCESS", "1")
+	t.Setenv("USAGEWIDGET_PUBLIC_URL", "")
 	run := func(envToken string, args ...string) (string, string, error) {
 		t.Helper()
 		t.Setenv("USAGEWIDGET_TOKEN", envToken)
@@ -37,11 +38,25 @@ func TestTokenSources(t *testing.T) {
 		err := cmd.Run()
 		return stdout.String(), stderr.String(), err
 	}
+	for _, helpFlag := range []string{"-h", "--help"} {
+		stdout, stderr, err := run(token, helpFlag)
+		if err != nil || !strings.Contains(stderr, "Usage of") || !strings.Contains(stderr, "-token") {
+			t.Fatal("help must succeed and describe the token flag")
+		}
+		if strings.Contains(stdout, token) || strings.Contains(stderr, token) {
+			t.Fatal("help must not disclose the environment token")
+		}
+	}
 	wantQR, stderr, err := run(token)
 	if err != nil || wantQR == "" || strings.Contains(stderr, "deprecated") {
 		t.Fatal("environment token must generate a QR without a deprecation warning")
 	}
-	for _, envToken := range []string{"", "different-test-token-0123456789abcdef"} {
+	const otherToken = "different-test-token-0123456789abcdef"
+	otherQR, _, err := run(otherToken)
+	if err != nil || otherQR == "" || otherQR == wantQR {
+		t.Fatal("different environment tokens must generate different QRs")
+	}
+	for _, envToken := range []string{"", otherToken} {
 		stdout, stderr, err := run(envToken, "-token", token)
 		if err != nil || stdout != wantQR {
 			t.Fatal("argument token must work and take precedence over the environment")
