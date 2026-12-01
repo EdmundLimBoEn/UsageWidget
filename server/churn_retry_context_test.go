@@ -78,11 +78,11 @@ func TestRegistrationPreservesTokenRotatedBeforeUpsert(t *testing.T) {
 			if _, err := store.db.Exec(`CREATE TRIGGER rotate_token BEFORE INSERT ON devices BEGIN UPDATE devices SET ` + field + ` = 'rotated' WHERE device_id = NEW.device_id; END`); err != nil {
 				t.Fatal(err)
 			}
-			body := `{"deviceID":"phone","apnsToken":"new-alert"}`
-			wantAlert, wantWidget := "new-alert", "rotated"
+			body := `{"deviceID":"phone","apnsToken":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}`
+			wantAlert, wantWidget := "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "rotated"
 			if field == "apns_token" {
-				body = `{"deviceID":"phone","widgetToken":"new-widget"}`
-				wantAlert, wantWidget = "rotated", "new-widget"
+				body = `{"deviceID":"phone","widgetToken":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}`
+				wantAlert, wantWidget = "rotated", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
 			}
 			rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token", []byte(body))
 			if rec.Code != http.StatusOK {

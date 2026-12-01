@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -268,13 +269,13 @@ func TestDeviceUpsertRotationAndDelete(t *testing.T) {
 	api, store := newTestAPI(t)
 
 	rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token",
-		[]byte(`{"deviceID":"dev-1","apnsToken":"apns-a","widgetToken":"widget-a"}`))
+		[]byte(`{"deviceID":"dev-1","apnsToken":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","widgetToken":"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	rec2 := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token",
-		[]byte(`{"deviceID":"dev-1","apnsToken":"apns-b","widgetToken":"widget-b"}`))
+		[]byte(`{"deviceID":"dev-1","apnsToken":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","widgetToken":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"}`))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec2.Code, rec2.Body.String())
 	}
@@ -283,7 +284,7 @@ func TestDeviceUpsertRotationAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListDevices: %v", err)
 	}
-	if len(devices) != 1 || devices[0].APNsToken != "apns-b" {
+	if len(devices) != 1 || devices[0].APNsToken != "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" {
 		t.Fatalf("expected rotated token, got %+v", devices)
 	}
 
@@ -305,13 +306,13 @@ func TestDevicePartialUpdatePreservesOtherToken(t *testing.T) {
 	api, store := newTestAPI(t)
 
 	rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token",
-		[]byte(`{"deviceID":"dev-1","apnsToken":"apns-a","widgetToken":"widget-a"}`))
+		[]byte(`{"deviceID":"dev-1","apnsToken":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","widgetToken":"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	rec2 := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token",
-		[]byte(`{"deviceID":"dev-1","widgetToken":"widget-b"}`))
+		[]byte(`{"deviceID":"dev-1","widgetToken":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"}`))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec2.Code, rec2.Body.String())
 	}
@@ -320,18 +321,18 @@ func TestDevicePartialUpdatePreservesOtherToken(t *testing.T) {
 	if err := json.Unmarshal(rec2.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode device response: %v", err)
 	}
-	if got.APNsToken != "apns-a" {
-		t.Fatalf("expected apnsToken preserved as apns-a, got %q", got.APNsToken)
+	if got.APNsToken != "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" {
+		t.Fatalf("expected apnsToken preserved as a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1, got %q", got.APNsToken)
 	}
-	if got.WidgetToken != "widget-b" {
-		t.Fatalf("expected widgetToken updated to widget-b, got %q", got.WidgetToken)
+	if got.WidgetToken != "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4" {
+		t.Fatalf("expected widgetToken updated to d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4, got %q", got.WidgetToken)
 	}
 
 	devices, err := store.ListDevices()
 	if err != nil {
 		t.Fatalf("ListDevices: %v", err)
 	}
-	if len(devices) != 1 || devices[0].APNsToken != "apns-a" || devices[0].WidgetToken != "widget-b" {
+	if len(devices) != 1 || devices[0].APNsToken != "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" || devices[0].WidgetToken != "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4" {
 		t.Fatalf("unexpected persisted device: %+v", devices)
 	}
 }
@@ -592,10 +593,10 @@ func TestReadinessTestTargetsDevicePersistsAndRateLimits(t *testing.T) {
 	api := NewAPI(cfg, store, NewCrossUsageHTTPClient(cfg.CrossUsageURL))
 	notifier := &recordingNotifier{}
 	api.SetNotifier(notifier)
-	if err := store.UpsertDevice("phone-a", "alert-a", "widget-a"); err != nil {
+	if err := store.UpsertDevice("phone-a", "alert-a", "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpsertDevice("phone-b", "alert-b", "widget-b"); err != nil {
+	if err := store.UpsertDevice("phone-b", "alert-b", "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"); err != nil {
 		t.Fatal(err)
 	}
 	rec := doRequest(t, api, http.MethodPost, "/v1/readiness/phone-a/test", "secret-token", nil)
@@ -624,7 +625,7 @@ func TestReadinessTestTargetsDevicePersistsAndRateLimits(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get status=%d", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), "alert-a") || strings.Contains(rec.Body.String(), "widget-a") {
+	if strings.Contains(rec.Body.String(), "alert-a") || strings.Contains(rec.Body.String(), "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3") {
 		t.Fatalf("readiness leaked token: %s", rec.Body.String())
 	}
 }
@@ -736,5 +737,82 @@ func TestSnapshotFreshnessFlag(t *testing.T) {
 				t.Fatalf("stale = %v, want %v", got.Stale, tc.wantStale)
 			}
 		})
+	}
+}
+
+func TestDeviceRegistrationAcceptsValidHex(t *testing.T) {
+	api, store := newTestAPI(t)
+	alert := strings.Repeat("aB09", 16)
+	widget := strings.Repeat("Cd12", 32)
+	body := fmt.Sprintf(`{"deviceID":"phone","apnsToken":%q,"widgetToken":%q}`, alert, widget)
+	rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token", []byte(body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("registration status=%d", rec.Code)
+	}
+	got, found, err := store.GetDevice("phone")
+	if err != nil || !found || got.APNsToken != alert || got.WidgetToken != widget {
+		t.Fatal("valid tokens were not stored")
+	}
+	rec = doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token", []byte(`{"deviceID":"phone","apnsToken":"","widgetToken":null}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear status=%d", rec.Code)
+	}
+	got, found, err = store.GetDevice("phone")
+	if err != nil || !found || got.APNsToken != "" || got.WidgetToken != widget {
+		t.Fatal("clear or preserve semantics changed")
+	}
+}
+
+func TestDeviceRegistrationRejectsMalformedTokensWithoutDisclosure(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	for _, field := range []string{"apnsToken", "widgetToken"} {
+		for _, tc := range []struct {
+			name, token string
+		}{
+			{"non_hex", "DUMMY_TOKEN_SENTINEL"},
+			{"odd_length", "abc"},
+			{"whitespace", "ab cd"},
+			{"too_long", strings.Repeat("ab", 513)},
+		} {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				api, store := newTestAPI(t)
+				logs.Reset()
+				body := fmt.Sprintf(`{"deviceID":"phone",%q:%q}`, field, tc.token)
+				rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token", []byte(body))
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("registration status=%d, want 400", rec.Code)
+				}
+				if strings.Contains(rec.Body.String(), tc.token) || strings.Contains(logs.String(), tc.token) {
+					t.Fatal("rejected token disclosed")
+				}
+				if _, found, err := store.GetDevice("phone"); err != nil || found {
+					t.Fatal("malformed registration reached storage")
+				}
+			})
+		}
+	}
+}
+
+func TestDeviceRegistrationStorageErrorDoesNotDiscloseToken(t *testing.T) {
+	api, store := newTestAPI(t)
+	token := strings.Repeat("deadbeef", 8)
+	// A database error containing the dummy token must not cross the API boundary.
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_device BEFORE INSERT ON devices BEGIN SELECT RAISE(ABORT, '` + token + `'); END`); err != nil {
+		t.Fatal("failed to install test trigger")
+	}
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	body := fmt.Sprintf(`{"deviceID":"phone","apnsToken":%q}`, token)
+	rec := doRequest(t, api, http.MethodPost, "/v1/devices", "secret-token", []byte(body))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("registration status=%d, want 500", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), token) || strings.Contains(logs.String(), token) {
+		t.Fatal("storage error disclosed token")
 	}
 }
