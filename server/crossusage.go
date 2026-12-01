@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -82,13 +80,14 @@ func (c *CrossUsageClient) fetchCmd(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, crossUsageFetchTimeout)
 	defer cancel()
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, c.Cmd[0], c.Cmd[1:]...)
-	configureCommandCancellation(cmd)
-	cmd.WaitDelay = 250 * time.Millisecond
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	stdout, stderr, err := runCollectorCommand(ctx, c.Cmd[0], c.Cmd[1:]...)
+	if stdout.overflow {
+		if ctx.Err() != nil {
+			return nil, c.failure("command failed", stderr.String(), ctx.Err())
+		}
+		return nil, fmt.Errorf("crossusage: response too large")
+	}
+	if err != nil {
 		if body, ok := extractJSONDocument(stdout.Bytes()); ok {
 			return attachDevinLimits(ctx, body), nil
 		}
