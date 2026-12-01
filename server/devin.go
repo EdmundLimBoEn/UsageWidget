@@ -54,8 +54,13 @@ func newDevinCollector(key, url string, client *http.Client) *devinCollector {
 	return &devinCollector{key: key, url: url, httpClient: &configured}
 }
 
-func attachDevinLimits(ctx context.Context, body []byte) []byte {
-	return attachDevinLimitsWith(ctx, body, newDevinCollectorFromEnv())
+func attachDevinLimits(ctx context.Context, body []byte) ([]byte, error) {
+	body = attachDevinLimitsWith(ctx, body, newDevinCollectorFromEnv())
+	// A provider timeout is optional; cancellation of the collection is not.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 func attachDevinLimitsWith(ctx context.Context, body []byte, col *devinCollector) []byte {

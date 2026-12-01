@@ -89,7 +89,7 @@ func (c *CrossUsageClient) fetchCmd(ctx context.Context) ([]byte, error) {
 	}
 	if err != nil {
 		if body, ok := extractJSONDocument(stdout.Bytes()); ok {
-			return attachDevinLimits(ctx, body), nil
+			return c.enrichLimits(ctx, body, "command failed")
 		}
 		return nil, c.failure("command failed", stderr.String(), err)
 	}
@@ -97,7 +97,7 @@ func (c *CrossUsageClient) fetchCmd(ctx context.Context) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("crossusage: invalid JSON")
 	}
-	return attachDevinLimits(ctx, body), nil
+	return c.enrichLimits(ctx, body, "command failed")
 }
 
 func (c *CrossUsageClient) fetchHTTP(ctx context.Context) ([]byte, error) {
@@ -125,9 +125,17 @@ func (c *CrossUsageClient) fetchHTTP(ctx context.Context) ([]byte, error) {
 		return nil, failure
 	}
 	if extracted, ok := extractJSONDocument(body); ok {
-		return attachDevinLimits(ctx, extracted), nil
+		return c.enrichLimits(ctx, extracted, "fetch failed")
 	}
-	return attachDevinLimits(ctx, body), nil
+	return c.enrichLimits(ctx, body, "fetch failed")
+}
+
+func (c *CrossUsageClient) enrichLimits(ctx context.Context, body []byte, category string) ([]byte, error) {
+	body, err := attachDevinLimits(ctx, body)
+	if err != nil {
+		return nil, c.failure(category, "", err)
+	}
+	return body, nil
 }
 
 // crossUsageError carries retry policy without exposing the underlying diagnostic.

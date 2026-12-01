@@ -94,8 +94,12 @@ func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "collector returned invalid JSON", http.StatusBadGateway)
 		return
 	}
-	body, err := classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, body))
+	body, err := enrichAndClassifyLimits(ctx, body)
 	if err != nil {
+		if ctx.Err() != nil {
+			http.Error(w, "collector timeout", http.StatusGatewayTimeout)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

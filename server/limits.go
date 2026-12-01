@@ -117,16 +117,24 @@ func looksLikeUsageLines(body []byte) bool {
 	return trim[0] == '[' || bytes.Contains(trim, []byte(`"type"`))
 }
 
+func enrichAndClassifyLimits(ctx context.Context, body []byte) ([]byte, error) {
+	body, err := attachDevinLimits(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	return classifyLimitsEnvelopeErrors(body)
+}
+
 func CollectCrossUsageLimits(ctx context.Context, binary string) ([]byte, error) {
 	ids := catalogPluginIDs()
 	raw, err := runCrossUsageCLI(ctx, binary, append([]string{"limits"}, ids...)...)
 	if err == nil && looksLikeLimitsV1(raw) {
-		return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, raw))
+		return enrichAndClassifyLimits(ctx, raw)
 	}
 	if err != nil && !isUnknownPlugin(err) && !looksLikeLimitsV1(raw) {
 		merged, mergeErr := collectLimitsByID(ctx, binary, ids)
 		if mergeErr == nil {
-			return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, merged))
+			return enrichAndClassifyLimits(ctx, merged)
 		}
 		return nil, err
 	}
@@ -134,7 +142,7 @@ func CollectCrossUsageLimits(ctx context.Context, binary string) ([]byte, error)
 	if mergeErr != nil {
 		return nil, mergeErr
 	}
-	return classifyLimitsEnvelopeErrors(attachDevinLimits(ctx, merged))
+	return enrichAndClassifyLimits(ctx, merged)
 }
 
 func collectLimitsByID(ctx context.Context, binary string, ids []string) ([]byte, error) {
