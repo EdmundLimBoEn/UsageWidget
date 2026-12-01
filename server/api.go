@@ -216,12 +216,16 @@ func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, erro
 	} else {
 		checks = append(checks, readinessCheck("device", "Device registration", "pass", "This device is registered", true))
 	}
-	if found && device.APNsToken != "" {
+	if found && device.APNsToken != "" && !validDeviceToken(&device.APNsToken) {
+		checks = append(checks, readinessCheck("alert_token", "Alert token", "fail", invalidDeviceTokenCategory, true))
+	} else if found && device.APNsToken != "" {
 		checks = append(checks, readinessCheck("alert_token", "Alert token", "pass", "An alert token is present", true))
 	} else {
 		checks = append(checks, readinessCheck("alert_token", "Alert token", "fail", "No alert token is registered", true))
 	}
-	if found && device.WidgetToken != "" {
+	if found && device.WidgetToken != "" && !validDeviceToken(&device.WidgetToken) {
+		checks = append(checks, readinessCheck("widget_token", "Widget token", "fail", invalidDeviceTokenCategory, true))
+	} else if found && device.WidgetToken != "" {
 		checks = append(checks, readinessCheck("widget_token", "Widget token", "pass", "A widget token is present", true))
 	} else {
 		checks = append(checks, readinessCheck("widget_token", "Widget token", "warning", "No widget push token is registered", true))
@@ -788,6 +792,8 @@ type deviceResponse struct {
 	WidgetToken string `json:"widgetToken"`
 }
 
+const invalidDeviceTokenCategory = "invalid device token"
+
 func validDeviceToken(token *string) bool {
 	if token == nil {
 		return true
@@ -813,7 +819,7 @@ func (a *API) handlePostDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !validDeviceToken(req.APNsToken) || !validDeviceToken(req.WidgetToken) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid device token"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidDeviceTokenCategory})
 		return
 	}
 

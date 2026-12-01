@@ -113,6 +113,9 @@ func (c *apnsClient) SendWidgetRefresh(ctx context.Context, widgetToken string) 
 }
 
 func (c *apnsClient) push(ctx context.Context, deviceToken, pushType, topic, priority string, body []byte) error {
+	if !validDeviceToken(&deviceToken) {
+		return errors.New(invalidDeviceTokenCategory)
+	}
 	tok, err := c.providerToken()
 	if err != nil {
 		return err

@@ -816,3 +816,45 @@ func TestDeviceRegistrationStorageErrorDoesNotDiscloseToken(t *testing.T) {
 		t.Fatal("storage error disclosed token")
 	}
 }
+
+func TestReadinessRejectsStoredInvalidDeviceTokensWithoutDisclosure(t *testing.T) {
+	const invalid = "not-a-token"
+	api, store := newTestAPI(t)
+	api.cfg.APNsKeyPath = "test-key"
+	api.cfg.APNsKeyID = "kid"
+	api.cfg.APNsTeamID = "team"
+	api.cfg.APNsBundleID = "app"
+	api.SetNotifier(&apnsClient{})
+	if err := store.UpsertDevice("phone", invalid, invalid); err != nil {
+		t.Fatal(err)
+	}
+	test := doRequest(t, api, http.MethodPost, "/v1/readiness/phone/test", "secret-token", nil)
+	if test.Code != http.StatusOK || strings.Contains(test.Body.String(), invalid) {
+		t.Fatal("unexpected readiness test response or token disclosure")
+	}
+	stored, found, err := store.LatestDeviceTestResult("phone")
+	if err != nil || !found || !stored.AlertAttempted || !stored.WidgetAttempted ||
+		stored.AlertAccepted || stored.WidgetAccepted || stored.Detail != "alert: invalid device token; widget: invalid device token" {
+		t.Fatal("expected fixed categories in stored readiness test result")
+	}
+	rec := doRequest(t, api, http.MethodGet, "/v1/readiness/phone", "secret-token", nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), invalid) {
+		t.Fatal("unexpected readiness response or token disclosure")
+	}
+	var result ReadinessResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	invalidChecks := 0
+	for _, check := range result.Checks {
+		if check.ID == "alert_token" || check.ID == "widget_token" {
+			if check.Status != "fail" || check.Detail != "invalid device token" {
+				t.Fatal("expected fixed invalid device token category")
+			}
+			invalidChecks++
+		}
+	}
+	if result.Ready || invalidChecks != 2 {
+		t.Fatal("expected both invalid tokens to fail readiness")
+	}
+}
