@@ -283,3 +283,100 @@ func TestCollectorRejectsMalformedLimitsEnvelopeWithProviderDiagnostic(t *testin
 		}
 	}
 }
+
+type blockedCollectorResponse struct {
+	*httptest.ResponseRecorder
+	writing chan struct{}
+	release chan struct{}
+}
+
+func (w *blockedCollectorResponse) Write(body []byte) (int, error) {
+	close(w.writing)
+	<-w.release
+	return w.ResponseRecorder.Write(body)
+}
+
+func TestCollectorAdmissionBudget(t *testing.T) {
+	t.Setenv(devinServiceKeyEnv, "")
+	for _, tc := range []struct {
+		name   string
+		wait   time.Duration
+		cancel bool
+		want   int
+	}{
+		{"remaining budget exhausted during collection", 450 * time.Millisecond, false, http.StatusGatewayTimeout},
+		{"deadline while waiting", 0, false, http.StatusGatewayTimeout},
+		{"canceled waiter", 0, true, http.StatusGatewayTimeout},
+		{"enough time remaining", 20 * time.Millisecond, false, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := collectorScript(t, `sleep 0.3; printf '{"schema":"crossusage.limits.v1","providers":{},"errors":[]}'`)
+			collector := NewCollectorWithArgs(binary, []string{"probe"})
+			collector.Timeout = 600 * time.Millisecond
+			handler := collector.Handler()
+			first := &blockedCollectorResponse{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+			firstDone := make(chan struct{})
+			go func() {
+				defer close(firstDone)
+				handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/usage", nil))
+			}()
+			released := false
+			release := func() {
+				if !released {
+					close(first.release)
+					released = true
+				}
+			}
+			defer func() {
+				release()
+				<-firstDone
+			}()
+			select {
+			case <-first.writing:
+			case <-time.After(2 * time.Second):
+				t.Fatal("first request did not reach response")
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			second := httptest.NewRecorder()
+			secondDone := make(chan struct{})
+			go func() {
+				defer close(secondDone)
+				handler.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/usage", nil).WithContext(ctx))
+			}()
+			defer func() {
+				release()
+				<-secondDone
+			}()
+			if tc.cancel {
+				select {
+				case <-secondDone:
+					t.Fatal("second request completed before cancellation")
+				case <-time.After(20 * time.Millisecond):
+				}
+				cancel()
+			}
+			if tc.wait > 0 {
+				select {
+				case <-secondDone:
+					t.Fatal("second request completed before admission")
+				case <-time.After(tc.wait):
+				}
+				release()
+			}
+			limit := 800 * time.Millisecond
+			if tc.cancel {
+				limit = 200 * time.Millisecond
+			}
+			select {
+			case <-secondDone:
+				if second.Code != tc.want {
+					t.Fatalf("second response = %d, want %d: %s", second.Code, tc.want, second.Body.String())
+				}
+			case <-time.After(limit):
+				t.Fatal("second request did not complete within its remaining budget")
+			}
+		})
+	}
+}

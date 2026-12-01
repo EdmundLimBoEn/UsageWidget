@@ -18,7 +18,8 @@ type Collector struct {
 	Args    []string
 	Timeout time.Duration
 
-	mu sync.Mutex
+	admissionOnce sync.Once
+	admission     chan struct{}
 }
 
 func NewCollector(binary string) *Collector {
@@ -36,15 +37,28 @@ func (c *Collector) Handler() http.Handler {
 }
 
 func (c *Collector) handleUsage(w http.ResponseWriter, r *http.Request) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = 240 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+
+	c.admissionOnce.Do(func() {
+		c.admission = make(chan struct{}, 1)
+	})
+	select {
+	case c.admission <- struct{}{}:
+		defer func() { <-c.admission }()
+	case <-ctx.Done():
+		http.Error(w, "collector timeout", http.StatusGatewayTimeout)
+		return
+	}
+	// Admission and cancellation can become ready at the same time.
+	if ctx.Err() != nil {
+		http.Error(w, "collector timeout", http.StatusGatewayTimeout)
+		return
+	}
 
 	if len(c.Args) == 0 {
 		body, err := CollectCrossUsageLimits(ctx, c.Binary)
