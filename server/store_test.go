@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -53,6 +54,64 @@ func TestOpenStoreMigratesLegacyDatabaseWithoutDataLoss(t *testing.T) {
 	}
 	if _, _, ok, _ := store.LatestSnapshot(); !ok {
 		t.Fatal("snapshot lost")
+	}
+}
+
+func TestOpenStoreRejectsFutureSchemaWithoutWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "future.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+		CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO settings VALUES ('poll_interval_minutes', '15');
+		INSERT INTO schema_migrations VALUES (?, '2026-01-01T00:00:00Z');
+	`, CurrentSchemaVersion+1); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenStoreWithDeviceLimit(path, DefaultMaxDevices)
+	if store != nil {
+		store.Close()
+	}
+	if err == nil {
+		t.Error("opening future schema succeeded")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("opening future schema modified database")
+	}
+}
+
+func TestOpenStoreReopensCurrentSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "current.db")
+	store, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenStoreWithDeviceLimit(path, DefaultMaxDevices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if version, err := store.SchemaVersion(); err != nil || version != CurrentSchemaVersion {
+		t.Fatalf("schema version=%d, err=%v", version, err)
 	}
 }
 
