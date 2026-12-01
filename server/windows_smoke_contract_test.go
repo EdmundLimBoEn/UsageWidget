@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestWindowsSmokeScriptCollectsOverCrossUsageHTTP(t *testing.T) {
@@ -92,17 +95,35 @@ func TestWindowsSmokeScriptCollectsOverCrossUsageHTTP(t *testing.T) {
 }
 
 func TestPullRequestCIRunsWindowsSmoke(t *testing.T) {
-	for _, rel := range []string{
-		filepath.Join(".github", "workflows", "ci.yml"),
-		filepath.Join(".github", "workflows", "release.yml"),
-	} {
-		body, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(body), "windows-smoke") {
-			t.Errorf("%s does not run windows-smoke", rel)
-		}
+	const smokeTarget = "./.github/workflows/windows-smoke.yml"
+	for _, name := range []string{"ci.yml", "release.yml"} {
+		t.Run(name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow struct {
+				On   map[string]any `yaml:"on"`
+				Jobs map[string]struct {
+					Uses  string
+					Needs []string
+				}
+			}
+			if err := yaml.Unmarshal(body, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			if name == "ci.yml" {
+				if _, ok := workflow.On["pull_request"]; !ok {
+					t.Error("CI is missing the pull_request trigger")
+				}
+			}
+			if got := workflow.Jobs["windows-smoke"].Uses; got != smokeTarget {
+				t.Errorf("jobs.windows-smoke.uses = %q, want %q", got, smokeTarget)
+			}
+			if name == "release.yml" && !slices.Contains(workflow.Jobs["bundle"].Needs, "windows-smoke") {
+				t.Error("jobs.bundle.needs must include windows-smoke")
+			}
+		})
 	}
 }
 
