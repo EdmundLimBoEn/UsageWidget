@@ -399,11 +399,11 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 			err := p.notifier.SendWidgetRefresh(deviceCtx, device.WidgetToken)
 			cancelDevice()
 			if err != nil {
-				log.Printf("poller: widget refresh to %s: %v", device.DeviceID, err)
+				log.Printf("poller: widget refresh to %q: %v", device.DeviceID, err)
 				var apnsErr *APNSError
 				if errors.As(err, &apnsErr) && apnsErr.TerminalDeviceToken() {
 					if clearErr := p.store.ClearWidgetToken(device.DeviceID, device.WidgetToken); clearErr != nil {
-						log.Printf("poller: clear widget token for %s: %v", device.DeviceID, clearErr)
+						log.Printf("poller: clear widget token for %q: %v", device.DeviceID, clearErr)
 					}
 				}
 				result.Delivery.WidgetRefresh.Failed++
