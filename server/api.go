@@ -159,11 +159,11 @@ func readinessCheck(id, title, status, detail string, core bool) ReadinessCheck 
 
 func (a *API) readiness(deviceID string, now time.Time) (ReadinessResponse, error) {
 	var checks []ReadinessCheck
-	_, dbErr := a.store.SchemaVersion()
-	if dbErr != nil {
+	version, dbErr := a.store.SchemaVersion()
+	if dbErr != nil || version != CurrentSchemaVersion {
 		checks = append(checks, readinessCheck("database", "Database and migrations", "fail", "Database check failed", true))
 	} else {
-		checks = append(checks, readinessCheck("database", "Database and migrations", "pass", fmt.Sprintf("Schema %d is available", CurrentSchemaVersion), true))
+		checks = append(checks, readinessCheck("database", "Database and migrations", "pass", fmt.Sprintf("Schema %d is available", version), true))
 	}
 	a.mu.Lock()
 	polling, lastSuccess := a.polling, a.lastSuccessAt

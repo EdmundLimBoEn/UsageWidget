@@ -169,6 +169,11 @@ func OpenStoreWithDeviceLimit(dbPath string, maxDevices int) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if version > CurrentSchemaVersion {
+		tx.Rollback()
+		db.Close()
+		return nil, fmt.Errorf("store: schema version %d exceeds supported version %d", version, CurrentSchemaVersion)
+	}
 	if version < 2 {
 		_, err := tx.Exec(`
 			ALTER TABLE pending_alerts ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;

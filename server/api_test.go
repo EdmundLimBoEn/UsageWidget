@@ -817,6 +817,35 @@ func TestDeviceRegistrationStorageErrorDoesNotDiscloseToken(t *testing.T) {
 	}
 }
 
+func TestReadinessChecksStoredSchemaVersion(t *testing.T) {
+	for _, version := range []int{CurrentSchemaVersion - 1, CurrentSchemaVersion, CurrentSchemaVersion + 1} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			api, store := newTestAPI(t)
+			if _, err := store.db.Exec("UPDATE schema_migrations SET version = ?", version); err != nil {
+				t.Fatal(err)
+			}
+			result, err := api.readiness("phone", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, check := range result.Checks {
+				if check.ID != "database" {
+					continue
+				}
+				if version == CurrentSchemaVersion {
+					if check.Status != "pass" || check.Detail != fmt.Sprintf("Schema %d is available", version) {
+						t.Fatalf("current database check=%+v", check)
+					}
+				} else if check.Status != "fail" || check.Detail != "Database check failed" {
+					t.Fatalf("mismatched database check=%+v", check)
+				}
+				return
+			}
+			t.Fatal("database check missing")
+		})
+	}
+}
+
 func TestReadinessRejectsStoredInvalidDeviceTokensWithoutDisclosure(t *testing.T) {
 	const invalid = "not-a-token"
 	api, store := newTestAPI(t)
