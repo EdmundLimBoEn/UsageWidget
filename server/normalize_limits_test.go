@@ -82,6 +82,25 @@ func TestNormalizeLimitsV1CursorAndFiltersNoise(t *testing.T) {
 	}
 }
 
+func TestNormalizeCursorFourteenDayWindow(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	body := `{"schema":"crossusage.limits.v1","providers":{"cursor":{"resources":{"total-usage":{"unit":"percent","used":50,"limit":100,"utilization":0.5,"windowSeconds":1209600,"resetsAt":"2026-09-08T12:00:00Z"}}}}}`
+	snap, err := Normalize([]byte(body), 5, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Providers) != 1 || snap.Providers[0].ID != "cursor" || len(snap.Providers[0].Windows) != 1 {
+		t.Fatalf("expected one Cursor window, got %+v", snap.Providers)
+	}
+	w := snap.Providers[0].Windows[0]
+	if w.WindowLabel != "14d" {
+		t.Errorf("WindowLabel = %q, want 14d", w.WindowLabel)
+	}
+	if w.PaceForecast == nil || w.PaceForecast.BasedOnHours != 168 {
+		t.Errorf("PaceForecast = %+v, want BasedOnHours = 168", w.PaceForecast)
+	}
+}
+
 func TestNormalizeLimitsV1ProviderAliasPrecedence(t *testing.T) {
 	const twenty = `{"resources":{"session":{"unit":"percent","used":20,"limit":100}}}`
 	const eighty = `{"resources":{"session":{"unit":"percent","used":80,"limit":100}}}`

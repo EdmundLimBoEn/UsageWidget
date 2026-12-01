@@ -525,6 +525,8 @@ func windowLabelFromSeconds(seconds float64) string {
 		return "1d"
 	case hours >= 6*24 && hours <= 9*24:
 		return "7d"
+	case hours == 14*24:
+		return "14d"
 	case hours >= 25*24 && hours <= 40*24:
 		return "30d"
 	default:
