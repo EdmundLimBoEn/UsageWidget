@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -568,7 +569,20 @@ func (a *API) readSettings() (Settings, error) {
 }
 
 func loadSettings(store *Store) (Settings, error) {
-	raw, err := store.AllSettings()
+	var settings Settings
+	err := store.withSettingsTransaction(func(tx *sql.Tx) error {
+		var err error
+		settings, err = readSettingsTx(tx)
+		return err
+	})
+	if err != nil {
+		return Settings{}, err
+	}
+	return settings, nil
+}
+
+func readSettingsTx(tx *sql.Tx) (Settings, error) {
+	raw, err := allSettings(tx)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -584,31 +598,31 @@ func loadSettings(store *Store) (Settings, error) {
 	if err := json.Unmarshal([]byte(raw["quiet_hours"]), &s.QuietHours); err != nil {
 		s.QuietHours = QuietHours{TimeZone: "UTC", StartMinute: 1320, EndMinute: 420}
 	}
-	s.AlertOverrides, err = store.ListAlertOverrides()
+	s.AlertOverrides, err = listAlertOverrides(tx)
 	if err != nil {
 		return Settings{}, err
 	}
 	if sanitizeSettings(&s) {
-		if err := persistSanitizedProviderLists(store, s); err != nil {
+		if err := persistSanitizedProviderLists(tx, s); err != nil {
 			return Settings{}, err
 		}
 	}
 	return s, nil
 }
 
-func persistSanitizedProviderLists(store *Store, s Settings) error {
+func persistSanitizedProviderLists(tx *sql.Tx, s Settings) error {
 	order, err := json.Marshal(s.ProviderOrder)
 	if err != nil {
 		return err
 	}
-	if err := store.SetSetting("provider_order", string(order)); err != nil {
+	if err := setSetting(tx, "provider_order", string(order)); err != nil {
 		return err
 	}
 	hidden, err := json.Marshal(s.HiddenProviders)
 	if err != nil {
 		return err
 	}
-	return store.SetSetting("hidden_providers", string(hidden))
+	return setSetting(tx, "hidden_providers", string(hidden))
 }
 
 func (a *API) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -668,50 +682,57 @@ func (a *API) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var setErr error
-	set := func(key, value string) {
-		if setErr == nil {
-			setErr = a.store.SetSetting(key, value)
+	var settings Settings
+	err := a.store.withSettingsTransaction(func(tx *sql.Tx) error {
+		var setErr error
+		set := func(key, value string) {
+			if setErr == nil {
+				setErr = setSetting(tx, key, value)
+			}
 		}
-	}
-	if req.PollIntervalMinutes != nil {
-		set("poll_interval_minutes", strconv.Itoa(*req.PollIntervalMinutes))
-	}
-	if req.ProviderOrder != nil {
-		ids := sanitizeProviderIDs(*req.ProviderOrder, true)
-		b, _ := json.Marshal(ids)
-		set("provider_order", string(b))
-	}
-	if req.HiddenProviders != nil {
-		ids := sanitizeProviderIDs(*req.HiddenProviders, false)
-		b, _ := json.Marshal(ids)
-		set("hidden_providers", string(b))
-	}
-	if req.NotificationsEnabled != nil {
-		set("notifications_enabled", strconv.FormatBool(*req.NotificationsEnabled))
-	}
-	if req.EarlyThresholdPct != nil {
-		set("early_threshold_pct", strconv.FormatFloat(*req.EarlyThresholdPct, 'f', -1, 64))
-	}
-	if req.DangerThresholdPct != nil {
-		set("danger_threshold_pct", strconv.FormatFloat(*req.DangerThresholdPct, 'f', -1, 64))
-	}
-	if req.DefaultRepeatIntervalMinutes != nil {
-		set("default_repeat_interval_minutes", strconv.Itoa(*req.DefaultRepeatIntervalMinutes))
-	}
-	if req.QuietHours != nil {
-		b, _ := json.Marshal(*req.QuietHours)
-		set("quiet_hours", string(b))
-	}
-	if setErr == nil && req.AlertOverrides != nil {
-		setErr = a.store.ReplaceAlertOverrides(*req.AlertOverrides)
-	}
-	if setErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": setErr.Error()})
+		if req.PollIntervalMinutes != nil {
+			set("poll_interval_minutes", strconv.Itoa(*req.PollIntervalMinutes))
+		}
+		if req.ProviderOrder != nil {
+			ids := sanitizeProviderIDs(*req.ProviderOrder, true)
+			b, _ := json.Marshal(ids)
+			set("provider_order", string(b))
+		}
+		if req.HiddenProviders != nil {
+			ids := sanitizeProviderIDs(*req.HiddenProviders, false)
+			b, _ := json.Marshal(ids)
+			set("hidden_providers", string(b))
+		}
+		if req.NotificationsEnabled != nil {
+			set("notifications_enabled", strconv.FormatBool(*req.NotificationsEnabled))
+		}
+		if req.EarlyThresholdPct != nil {
+			set("early_threshold_pct", strconv.FormatFloat(*req.EarlyThresholdPct, 'f', -1, 64))
+		}
+		if req.DangerThresholdPct != nil {
+			set("danger_threshold_pct", strconv.FormatFloat(*req.DangerThresholdPct, 'f', -1, 64))
+		}
+		if req.DefaultRepeatIntervalMinutes != nil {
+			set("default_repeat_interval_minutes", strconv.Itoa(*req.DefaultRepeatIntervalMinutes))
+		}
+		if req.QuietHours != nil {
+			b, _ := json.Marshal(*req.QuietHours)
+			set("quiet_hours", string(b))
+		}
+		if setErr == nil && req.AlertOverrides != nil {
+			setErr = replaceAlertOverrides(tx, *req.AlertOverrides)
+		}
+		if setErr != nil {
+			return setErr
+		}
+		settings, setErr = readSettingsTx(tx)
+		return setErr
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-
-	a.handleGetSettings(w, r)
+	writeJSON(w, http.StatusOK, settings)
 }
 
 func validateRule(rule AlertRule) error {

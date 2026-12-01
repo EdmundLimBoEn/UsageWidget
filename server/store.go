@@ -248,8 +248,29 @@ func (s *Store) GetSetting(key string) (string, error) {
 	return value, nil
 }
 
+type settingsDB interface {
+	Exec(string, ...any) (sql.Result, error)
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func (s *Store) withSettingsTransaction(fn func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin settings: %w", err)
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(
+	return setSetting(s.db, key, value)
+}
+
+func setSetting(db settingsDB, key, value string) error {
+	_, err := db.Exec(
 		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		key, value,
 	)
@@ -260,7 +281,11 @@ func (s *Store) SetSetting(key, value string) error {
 }
 
 func (s *Store) ListAlertOverrides() ([]AlertOverride, error) {
-	rows, err := s.db.Query(`SELECT provider_id, window_id, rule_json FROM alert_rules ORDER BY provider_id, window_id`)
+	return listAlertOverrides(s.db)
+}
+
+func listAlertOverrides(db settingsDB) ([]AlertOverride, error) {
+	rows, err := db.Query(`SELECT provider_id, window_id, rule_json FROM alert_rules ORDER BY provider_id, window_id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list alert rules: %w", err)
 	}
@@ -285,11 +310,12 @@ func (s *Store) ListAlertOverrides() ([]AlertOverride, error) {
 }
 
 func (s *Store) ReplaceAlertOverrides(overrides []AlertOverride) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin alert rules: %w", err)
-	}
-	defer tx.Rollback()
+	return s.withSettingsTransaction(func(tx *sql.Tx) error {
+		return replaceAlertOverrides(tx, overrides)
+	})
+}
+
+func replaceAlertOverrides(tx *sql.Tx, overrides []AlertOverride) error {
 	if _, err := tx.Exec(`DELETE FROM alert_rules`); err != nil {
 		return fmt.Errorf("store: clear alert rules: %w", err)
 	}
@@ -303,7 +329,7 @@ func (s *Store) ReplaceAlertOverrides(overrides []AlertOverride) error {
 			return fmt.Errorf("store: insert alert rule: %w", err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) DangerDeliveryDue(deviceID, windowID, resetEpoch, fingerprint string, now time.Time, interval time.Duration) (bool, error) {
@@ -350,7 +376,11 @@ func (s *Store) RecordDangerDelivery(deviceID, windowID, resetEpoch, fingerprint
 }
 
 func (s *Store) AllSettings() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	return allSettings(s.db)
+}
+
+func allSettings(db settingsDB) (map[string]string, error) {
+	rows, err := db.Query(`SELECT key, value FROM settings`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list settings: %w", err)
 	}
