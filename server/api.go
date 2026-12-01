@@ -478,9 +478,19 @@ func (a *API) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	if freshLimit < 10*time.Minute {
 		freshLimit = 10 * time.Minute
 	}
-	if snap.Stale || !isFresh(time.Since(fetchedAt), freshLimit) {
+	now := time.Now()
+	if snap.Stale || !isFresh(now.Sub(fetchedAt), freshLimit) {
 		snap.Stale = true
 		clearForecasts(&snap)
+	} else {
+		for pi := range snap.Providers {
+			for wi := range snap.Providers[pi].Windows {
+				window := &snap.Providers[pi].Windows[wi]
+				if window.ResetsAt != nil && !window.ResetsAt.After(now) {
+					window.Forecast = nil
+				}
+			}
+		}
 	}
 	snap.Providers = projectCatalogProviders(snap.Providers)
 	snap.Providers = filterHidden(snap.Providers, settings.HiddenProviders)

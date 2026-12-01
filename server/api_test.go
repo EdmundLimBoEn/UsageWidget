@@ -868,6 +868,49 @@ func TestSnapshotFreshnessFlag(t *testing.T) {
 	}
 }
 
+func TestSnapshotOmitsExpiredWindowForecast(t *testing.T) {
+	api, store := newTestAPI(t)
+	fetchedAt := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)
+	firstReset := fetchedAt.Add(time.Minute)
+	secondReset := fetchedAt.Add(time.Hour)
+	payload, err := json.Marshal(Snapshot{
+		FetchedAt: fetchedAt,
+		Providers: []Provider{{ID: "codex", Windows: []Window{
+			{ID: "codex.primary", Key: "primary", UsedPercent: 30, RemainingPercent: 70, ResetsAt: &firstReset, Forecast: &WindowForecast{ComputedAt: fetchedAt}},
+			{ID: "codex.secondary", Key: "secondary", UsedPercent: 60, RemainingPercent: 40, ResetsAt: &secondReset, Forecast: &WindowForecast{ComputedAt: fetchedAt}},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSnapshot(fetchedAt, payload); err != nil {
+		t.Fatal(err)
+	}
+	rec := doRequest(t, api, http.MethodGet, "/v1/snapshot", api.cfg.Token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var got Snapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Stale {
+		t.Fatal("snapshot should remain fresh")
+	}
+	if len(got.Providers) != 1 || len(got.Providers[0].Windows) != 2 {
+		t.Fatal("expected both stored usage windows")
+	}
+	for i, w := range got.Providers[0].Windows {
+		wantUsed := float64(30 * (i + 1))
+		if w.UsedPercent != wantUsed || w.RemainingPercent != 100-wantUsed {
+			t.Errorf("window %d usage changed", i)
+		}
+		if (w.Forecast != nil) != (i == 1) {
+			t.Errorf("window %d forecast present = %v, want %v", i, w.Forecast != nil, i == 1)
+		}
+	}
+}
+
 func TestReadinessPollAndSnapshotFreshness(t *testing.T) {
 	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
