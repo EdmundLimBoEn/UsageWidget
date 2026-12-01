@@ -470,7 +470,7 @@ func (s *Store) SaveSnapshotWithForecasts(snap *Snapshot) error {
 				}
 				w.Forecast = preferForecast(pace, history, *w.ResetsAt)
 				w.PaceForecast = nil
-				if _, err := tx.Exec(`DELETE FROM window_samples WHERE window_id=? AND id NOT IN (SELECT id FROM window_samples WHERE window_id=? ORDER BY sampled_at DESC, id DESC LIMIT 500)`, w.ID, w.ID); err != nil {
+				if _, err := tx.Exec(`DELETE FROM window_samples WHERE window_id=? AND id NOT IN (SELECT id FROM window_samples WHERE window_id=? ORDER BY `+windowSampleTimeKey+` DESC, id DESC LIMIT 500)`, w.ID, w.ID); err != nil {
 					return fmt.Errorf("store: cap window samples: %w", err)
 				}
 			}
