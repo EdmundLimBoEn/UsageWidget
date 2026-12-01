@@ -86,10 +86,11 @@ jobs:
           node-version: 22
       - name: bash -n
         run: |
-          set -e
-          for file in server-install.sh server-setup.sh cli/usagewidget scripts/*.sh tests/*.sh; do
+          set -euo pipefail
+          git ls-files -z -- '*.sh' | while IFS= read -r -d '' file; do
             bash -n "$file"
           done
+          bash -n cli/usagewidget
       - name: tests/*.sh
         run: |
           set -euo pipefail
