@@ -85,7 +85,11 @@ jobs:
         with:
           node-version: 22
       - name: bash -n
-        run: bash -n server-install.sh server-setup.sh cli/usagewidget scripts/*.sh tests/*.sh
+        run: |
+          set -e
+          for file in server-install.sh server-setup.sh cli/usagewidget scripts/*.sh tests/*.sh; do
+            bash -n "$file"
+          done
       - name: tests/*.sh
         run: |
           set -euo pipefail
