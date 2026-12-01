@@ -205,7 +205,7 @@ func TestAPNSTransportErrorsRedactPushTokens(t *testing.T) {
 			if result.Delivery.WidgetRefresh.Failed != 1 || requests != 3 {
 				t.Fatal("expected all three pushes to fail in the transport")
 			}
-			if !strings.Contains(logs.String(), "poller: widget refresh to phone: apns: send:") {
+			if !strings.Contains(logs.String(), `poller: widget refresh to "phone": apns: send:`) {
 				t.Error("expected widget transport failure in poller logs")
 			}
 			if strings.Contains(logs.String(), pushToken) {
