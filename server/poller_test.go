@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -235,5 +236,40 @@ func TestPollerClassifiesHTTPProviderErrorsBeforePersistingSnapshot(t *testing.T
 	if byID["claude_code"].Error != "authentication required" || byID["devin"].Error != "provider request failed" ||
 		len(byID["codex"].Windows) != 1 || byID["codex"].Windows[0].UsedPercent != 42 {
 		t.Fatal("expected classified errors and intact successful usage")
+	}
+}
+
+func TestDispatchRefreshesWidgetWhenAlertPreparationFails(t *testing.T) {
+	store := openTestStore(t)
+	notifier := &recordingNotifier{}
+	poller := NewPoller(store, nil, notifier, nil)
+	if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.enqueueAlert(Event{Key: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE pending_alerts SET payload = ?", "{"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Normalize([]byte(crossUsageBody), 5, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := poller.snapshotChanged(snapshot)
+	if !changed {
+		t.Fatal("expected changed snapshot")
+	}
+	if err := store.SaveSnapshotWithForecasts(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	result := poller.dispatch(context.Background(), changed)
+	if len(notifier.alerts) != 0 || notifier.widgets != 1 {
+		t.Fatalf("alerts=%d widgets=%d", len(notifier.alerts), notifier.widgets)
+	}
+	if result.Status != DeliveryWarning || result.Detail != "could not load pending alerts" ||
+		result.Delivery.WidgetRefresh.Succeeded != 1 {
+		t.Fatalf("delivery=%+v", result)
 	}
 }

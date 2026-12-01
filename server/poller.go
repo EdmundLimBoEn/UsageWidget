@@ -313,24 +313,84 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 		return result
 	}
 
+	p.dispatchAlerts(ctx, changed, &result)
+
+	if changed {
+		widgetCtx, cancelWidgets := context.WithTimeout(ctx, widgetDeliveryBudget)
+		defer cancelWidgets()
+		remainingWidgets := 0
+		for _, device := range devices {
+			if device.WidgetToken != "" {
+				remainingWidgets++
+			}
+		}
+		widgetDeadline, _ := widgetCtx.Deadline()
+		for _, device := range devices {
+			if widgetCtx.Err() != nil {
+				break
+			}
+			if device.WidgetToken == "" {
+				continue
+			}
+			// Share the remaining batch time fairly. Slow requests must leave
+			// time for later devices, whose refreshes are not queued for retry.
+			deviceCtx, cancelDevice := context.WithTimeout(widgetCtx, time.Until(widgetDeadline)/time.Duration(remainingWidgets))
+			remainingWidgets--
+			result.Delivery.WidgetRefresh.Attempted++
+			err := p.notifier.SendWidgetRefresh(deviceCtx, device.WidgetToken)
+			cancelDevice()
+			if err != nil {
+				log.Printf("poller: widget refresh to %q: %v", device.DeviceID, err)
+				var apnsErr *APNSError
+				if errors.As(err, &apnsErr) && apnsErr.TerminalDeviceToken() {
+					if clearErr := p.store.ClearWidgetToken(device.DeviceID, device.WidgetToken, device.registrationGeneration); clearErr != nil {
+						log.Printf("poller: clear widget token for %q: %v", device.DeviceID, clearErr)
+					}
+				}
+				result.Delivery.WidgetRefresh.Failed++
+				continue
+			}
+			result.Delivery.WidgetRefresh.Succeeded++
+		}
+	}
+
+	if result.Status == DeliveryWarning {
+		return result
+	}
+	attempted := result.Delivery.Alerts.Attempted + result.Delivery.WidgetRefresh.Attempted
+	failed := result.Delivery.Alerts.Failed + result.Delivery.WidgetRefresh.Failed
+	if attempted == 0 {
+		result.Detail = "no eligible APNs tokens"
+		return result
+	}
+	if failed > 0 {
+		result.Status = DeliveryWarning
+		result.Detail = fmt.Sprintf("%d of %d deliveries failed", failed, attempted)
+		return result
+	}
+	result.Status = DeliveryOK
+	return result
+}
+
+func (p *Poller) dispatchAlerts(ctx context.Context, changed bool, result *dispatchResult) {
 	pending, err := p.store.pendingAlerts()
 	if err != nil {
 		result.Status = DeliveryWarning
 		result.Detail = "could not load pending alerts"
-		return result
+		return
 	}
 	settings, err := loadSettings(p.store)
 	if err != nil {
 		result.Status = DeliveryWarning
 		result.Detail = "could not load notification settings"
-		return result
+		return
 	}
 	_, payload, hasSnapshot, err := p.store.LatestSnapshot()
 	var snapshot Snapshot
 	if err != nil || (hasSnapshot && json.Unmarshal(payload, &snapshot) != nil) {
 		result.Status = DeliveryWarning
 		result.Detail = "could not load snapshot for alert validation"
-		return result
+		return
 	}
 	hidden := make(map[string]bool, len(settings.HiddenProviders))
 	for _, id := range settings.HiddenProviders {
@@ -399,59 +459,6 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 	if err := p.store.deferAlerts(deferredAlerts); err != nil {
 		log.Printf("poller: defer alerts: %v", err)
 	}
-
-	if changed {
-		widgetCtx, cancelWidgets := context.WithTimeout(ctx, widgetDeliveryBudget)
-		defer cancelWidgets()
-		remainingWidgets := 0
-		for _, device := range devices {
-			if device.WidgetToken != "" {
-				remainingWidgets++
-			}
-		}
-		widgetDeadline, _ := widgetCtx.Deadline()
-		for _, device := range devices {
-			if widgetCtx.Err() != nil {
-				break
-			}
-			if device.WidgetToken == "" {
-				continue
-			}
-			// Share the remaining batch time fairly. Slow requests must leave
-			// time for later devices, whose refreshes are not queued for retry.
-			deviceCtx, cancelDevice := context.WithTimeout(widgetCtx, time.Until(widgetDeadline)/time.Duration(remainingWidgets))
-			remainingWidgets--
-			result.Delivery.WidgetRefresh.Attempted++
-			err := p.notifier.SendWidgetRefresh(deviceCtx, device.WidgetToken)
-			cancelDevice()
-			if err != nil {
-				log.Printf("poller: widget refresh to %q: %v", device.DeviceID, err)
-				var apnsErr *APNSError
-				if errors.As(err, &apnsErr) && apnsErr.TerminalDeviceToken() {
-					if clearErr := p.store.ClearWidgetToken(device.DeviceID, device.WidgetToken, device.registrationGeneration); clearErr != nil {
-						log.Printf("poller: clear widget token for %q: %v", device.DeviceID, clearErr)
-					}
-				}
-				result.Delivery.WidgetRefresh.Failed++
-				continue
-			}
-			result.Delivery.WidgetRefresh.Succeeded++
-		}
-	}
-
-	attempted := result.Delivery.Alerts.Attempted + result.Delivery.WidgetRefresh.Attempted
-	failed := result.Delivery.Alerts.Failed + result.Delivery.WidgetRefresh.Failed
-	if attempted == 0 {
-		result.Detail = "no eligible APNs tokens"
-		return result
-	}
-	if failed > 0 {
-		result.Status = DeliveryWarning
-		result.Detail = fmt.Sprintf("%d of %d deliveries failed", failed, attempted)
-		return result
-	}
-	result.Status = DeliveryOK
-	return result
 }
 
 func (p *Poller) snapshotChanged(snapshot Snapshot) bool {
