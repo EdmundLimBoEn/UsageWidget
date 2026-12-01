@@ -858,3 +858,58 @@ func TestReadinessRejectsStoredInvalidDeviceTokensWithoutDisclosure(t *testing.T
 		t.Fatal("expected both invalid tokens to fail readiness")
 	}
 }
+
+func TestForcePollEventFailurePreservesFreshSnapshot(t *testing.T) {
+	poller, store, _, client := newPollerHarness(t)
+	api := poller.api
+	api.SetPoller(poller)
+	seed := poller.PollNow(context.Background())
+	if !seed.Success {
+		t.Fatalf("seed poll failed: %+v", seed)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		body := strings.ReplaceAll(strings.ReplaceAll(crossUsageBody, `"used":42`, `"used":43`), `"utilization":0.42`, `"utilization":0.43`)
+		return testHTTPResponse(http.StatusOK, body), nil
+	})}
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_window_state BEFORE INSERT ON window_state BEGIN SELECT RAISE(ABORT, 'event transaction failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doRequest(t, api, http.MethodPost, "/v1/poll", "x", nil)
+	var result pollResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusBadGateway || result.OK || result.Success || !result.SnapshotChanged ||
+		!strings.Contains(result.Error, "event transaction failed") {
+		t.Errorf("expected failed poll with changed snapshot; got %d: %+v", rec.Code, result)
+	}
+
+	snapshot := latestSnap(t, store)
+	if snapshot.Stale || !snapshot.FetchedAt.Equal(result.PolledAt) || !snapshot.FetchedAt.After(seed.PolledAt) ||
+		snapshot.Providers[0].Windows[0].UsedPercent != 43 {
+		t.Errorf("expected newly persisted fresh usage: %+v", snapshot)
+	}
+	rec = doRequest(t, api, http.MethodGet, "/v1/snapshot", "x", nil)
+	var served Snapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &served); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || served.Stale || !served.FetchedAt.Equal(snapshot.FetchedAt.Truncate(time.Second)) || served.Providers[0].Windows[0].UsedPercent != 43 {
+		t.Errorf("expected fresh snapshot via API; got %d: %+v", rec.Code, served)
+	}
+
+	rec = doRequest(t, api, http.MethodGet, "/v1/health", "x", nil)
+	var health healthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || health.Collector.Status != "degraded" || health.Upstream ||
+		health.Collector.ConsecutiveFailures != 1 || !strings.Contains(health.Collector.LastError, "event transaction failed") ||
+		health.LastSuccessAt == nil || !health.LastSuccessAt.Equal(seed.PolledAt) {
+		t.Errorf("expected notification processing failure in health; got %d: %+v", rec.Code, health.Collector)
+	}
+	if health.Collector.LastChangedAt == nil || !health.Collector.LastChangedAt.Equal(result.PolledAt) {
+		t.Errorf("expected health to record snapshot change at %v; got %v", result.PolledAt, health.Collector.LastChangedAt)
+	}
+}

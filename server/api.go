@@ -79,13 +79,13 @@ func (a *API) RecordPollOutcome(result PollResult) {
 	at := result.PolledAt
 	a.lastPollAt = &at
 	a.lastPollDurationMS = result.DurationMS
+	if result.SnapshotChanged {
+		a.lastChangedAt = &at
+	}
 	if result.Success {
 		a.lastSuccessAt = &at
 		a.consecutiveFailures = 0
 		a.lastPollError = ""
-		if result.SnapshotChanged {
-			a.lastChangedAt = &at
-		}
 		return
 	}
 	a.consecutiveFailures++
