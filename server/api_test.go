@@ -630,6 +630,63 @@ func TestReadinessTestTargetsDevicePersistsAndRateLimits(t *testing.T) {
 	}
 }
 
+type readinessSnapshotNotifier struct {
+	recordingNotifier
+	onAlert func()
+}
+
+func (n *readinessSnapshotNotifier) SendAlert(ctx context.Context, token string, ev Event) error {
+	n.onAlert()
+	return n.recordingNotifier.SendAlert(ctx, token, ev)
+}
+
+func TestReadinessResultRegistrationSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		change     func(*Store) error
+		wantStored bool
+	}{
+		{"unchanged", func(*Store) error { return nil }, true},
+		{"replacement", func(s *Store) error {
+			if err := s.DeleteDevice("phone"); err != nil {
+				return err
+			}
+			return s.UpsertDevice("phone", "alert", "widget")
+		}, false},
+		{"alert rotation", func(s *Store) error {
+			return s.UpsertDevice("phone", "new-alert", "widget")
+		}, false},
+		{"widget rotation", func(s *Store) error {
+			return s.UpsertDevice("phone", "alert", "new-widget")
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestStore(t)
+			cfg := Config{Token: "secret-token", APNsKeyPath: "key", APNsKeyID: "kid", APNsTeamID: "team", APNsBundleID: "app"}
+			api := NewAPI(cfg, store, NewCrossUsageHTTPClient(cfg.CrossUsageURL))
+			if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
+				t.Fatal(err)
+			}
+			api.SetNotifier(&readinessSnapshotNotifier{onAlert: func() {
+				if err := tc.change(store); err != nil {
+					t.Fatal(err)
+				}
+			}})
+			rec := doRequest(t, api, http.MethodPost, "/v1/readiness/phone/test", "secret-token", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			result, found, err := store.LatestDeviceTestResult("phone")
+			if err != nil || found != tc.wantStored {
+				t.Fatalf("stored=%v want=%v err=%v", found, tc.wantStored, err)
+			}
+			if found && (!result.AlertAccepted || !result.WidgetAccepted) {
+				t.Fatalf("result not accepted: %+v", result)
+			}
+		})
+	}
+}
+
 func TestForcePollRequiresAuth(t *testing.T) {
 	api, _ := newTestAPI(t)
 	api.SetPoller(&stubPoller{result: PollResult{Success: true, PolledAt: time.Now().UTC()}})
