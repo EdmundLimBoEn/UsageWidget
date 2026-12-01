@@ -2,8 +2,12 @@ package main
 
 import (
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCollectorHTTPAddress(t *testing.T) {
@@ -36,4 +40,73 @@ func TestCollectorHTTPAddress(t *testing.T) {
 			t.Fatal("invalid address accepted")
 		}
 	}
+}
+
+func TestCollectorSocketPreservesRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "collector.sock")
+	const contents = "keep this file"
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if listener, err := listenCollectorSocket(path); err == nil {
+		listener.Close()
+		t.Fatal("expected regular file to be refused")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != contents {
+		t.Fatalf("regular file was not preserved: %q, %v", got, err)
+	}
+}
+
+func TestCollectorSocketPreservesActiveListener(t *testing.T) {
+	path := collectorSocketTestPath(t)
+	first, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+
+	if second, err := listenCollectorSocket(path); err == nil {
+		second.Close()
+		t.Fatal("expected active socket to be refused")
+	}
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		t.Fatalf("original listener no longer reachable: %v", err)
+	}
+	defer conn.Close()
+}
+
+func TestCollectorSocketReclaimsStaleSocket(t *testing.T) {
+	path := collectorSocketTestPath(t)
+	first, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.SetUnlinkOnClose(false)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("expected stale socket: %v", err)
+	}
+
+	listener, err := listenCollectorSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		t.Fatalf("replacement listener is not reachable: %v", err)
+	}
+	defer conn.Close()
+}
+
+func collectorSocketTestPath(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix filesystem socket semantics")
+	}
+	return filepath.Join(t.TempDir(), "collector.sock")
 }

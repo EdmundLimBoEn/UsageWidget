@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -45,10 +46,7 @@ func main() {
 	errCh := make(chan error, 2)
 
 	if socketPath != "" {
-		if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
-			log.Fatalf("remove stale socket: %v", err)
-		}
-		listener, err := net.Listen("unix", socketPath)
+		listener, err := listenCollectorSocket(socketPath)
 		if err != nil {
 			log.Fatalf("listen %s: %v", socketPath, err)
 		}
@@ -86,6 +84,41 @@ func main() {
 	if err != nil && err != http.ErrServerClosed {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+func listenCollectorSocket(path string) (net.Listener, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return net.Listen("unix", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("refusing to remove non-socket entry at %s", path)
+	}
+
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("socket already has an active listener at %s", path)
+	}
+	// Only a refused connection establishes that a stream socket has no listener.
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return nil, fmt.Errorf("cannot verify socket is stale: %w", err)
+	}
+
+	current, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, current) || current.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("socket path changed during startup: %s", path)
+	}
+	if err := os.Remove(path); err != nil {
+		return nil, fmt.Errorf("remove stale socket: %w", err)
+	}
+	return net.Listen("unix", path)
 }
 
 func newCollectorHTTPServer(handler http.Handler) *http.Server {
