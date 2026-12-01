@@ -598,8 +598,8 @@ type DeviceTestResult struct {
 	Detail          string
 }
 
-func (s *Store) SaveDeviceTestResult(result DeviceTestResult) error {
-	_, err := s.db.Exec(`INSERT INTO device_test_results(device_id,attempted_at,alert_attempted,alert_accepted,widget_attempted,widget_accepted,detail) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM devices WHERE device_id=?) ON CONFLICT(device_id) DO UPDATE SET attempted_at=excluded.attempted_at,alert_attempted=excluded.alert_attempted,alert_accepted=excluded.alert_accepted,widget_attempted=excluded.widget_attempted,widget_accepted=excluded.widget_accepted,detail=excluded.detail`, result.DeviceID, result.AttemptedAt.UTC().Format(time.RFC3339Nano), result.AlertAttempted, result.AlertAccepted, result.WidgetAttempted, result.WidgetAccepted, truncateDiagnostic(result.Detail, 240), result.DeviceID)
+func (s *Store) SaveDeviceTestResult(device Device, result DeviceTestResult) error {
+	_, err := s.db.Exec(`INSERT INTO device_test_results(device_id,attempted_at,alert_attempted,alert_accepted,widget_attempted,widget_accepted,detail) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM devices WHERE device_id=? AND registration_generation=? AND apns_token=? AND widget_token=?) ON CONFLICT(device_id) DO UPDATE SET attempted_at=excluded.attempted_at,alert_attempted=excluded.alert_attempted,alert_accepted=excluded.alert_accepted,widget_attempted=excluded.widget_attempted,widget_accepted=excluded.widget_accepted,detail=excluded.detail`, device.DeviceID, result.AttemptedAt.UTC().Format(time.RFC3339Nano), result.AlertAttempted, result.AlertAccepted, result.WidgetAttempted, result.WidgetAccepted, truncateDiagnostic(result.Detail, 240), device.DeviceID, device.registrationGeneration, device.APNsToken, device.WidgetToken)
 	if err != nil {
 		return fmt.Errorf("store: save device test result: %w", err)
 	}

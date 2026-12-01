@@ -25,9 +25,13 @@ func TestDeletedDeviceDoesNotRetainReadinessResults(t *testing.T) {
 			if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
 				t.Fatal(err)
 			}
+			device, found, err := store.GetDevice("phone")
+			if err != nil || !found {
+				t.Fatalf("device not found: %v", err)
+			}
 			result := DeviceTestResult{DeviceID: "phone", AttemptedAt: time.Now(), AlertAttempted: true}
 			if !late {
-				if err := store.SaveDeviceTestResult(result); err != nil {
+				if err := store.SaveDeviceTestResult(device, result); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -37,7 +41,7 @@ func TestDeletedDeviceDoesNotRetainReadinessResults(t *testing.T) {
 			}
 			if late {
 				// A readiness request may finish its APNs call after deletion.
-				if err := store.SaveDeviceTestResult(result); err != nil {
+				if err := store.SaveDeviceTestResult(device, result); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -53,7 +57,11 @@ func TestDeviceDeletionRollsBackWithReadinessFailure(t *testing.T) {
 	if err := store.UpsertDevice("phone", "alert", "widget"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveDeviceTestResult(DeviceTestResult{DeviceID: "phone", AttemptedAt: time.Now()}); err != nil {
+	device, found, err := store.GetDevice("phone")
+	if err != nil || !found {
+		t.Fatalf("device not found: %v", err)
+	}
+	if err := store.SaveDeviceTestResult(device, DeviceTestResult{DeviceID: "phone", AttemptedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`CREATE TRIGGER fail_result_delete BEFORE DELETE ON device_test_results BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {

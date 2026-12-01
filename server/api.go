@@ -326,7 +326,7 @@ func (a *API) handleReadinessTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result.Detail = strings.Join(details, "; ")
-	if err := a.store.SaveDeviceTestResult(result); err != nil {
+	if err := a.store.SaveDeviceTestResult(device, result); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
