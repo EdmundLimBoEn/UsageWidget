@@ -437,9 +437,30 @@ func (p *Poller) snapshotChanged(snapshot Snapshot) bool {
 	if err := json.Unmarshal(payload, &previous); err != nil {
 		return true
 	}
-	a, _ := json.Marshal(previous.Providers)
-	b, _ := json.Marshal(snapshot.Providers)
+	a, _ := json.Marshal(providersWithoutForecasts(previous.Providers))
+	b, _ := json.Marshal(providersWithoutForecasts(snapshot.Providers))
 	return string(a) != string(b)
+}
+
+// Forecasts are derived after change detection; compare usage without modifying either snapshot.
+func providersWithoutForecasts(providers []Provider) []Provider {
+	if providers == nil {
+		return nil
+	}
+	result := make([]Provider, len(providers))
+	copy(result, providers)
+	for i := range result {
+		if result[i].Windows == nil {
+			continue
+		}
+		windows := make([]Window, len(result[i].Windows))
+		copy(windows, result[i].Windows)
+		for j := range windows {
+			windows[j].Forecast = nil
+		}
+		result[i].Windows = windows
+	}
+	return result
 }
 
 func (p *Poller) markStale() {
