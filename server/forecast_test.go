@@ -157,3 +157,40 @@ func TestSaveSnapshotWithForecastsWindowExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveSnapshotWithForecastsHistoryExhaustionAnnotation(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 7, 19, 2, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	for i, used := range []float64{70, 75, 80} {
+		snap := Snapshot{
+			FetchedAt: now.Add(time.Duration(i-2) * 15 * time.Minute),
+			Providers: []Provider{{ID: "codex", Windows: []Window{{
+				ID: "codex.primary", WindowLabel: "5h", UsedPercent: used,
+				RemainingPercent: 100 - used, ResetsAt: &reset,
+			}}}},
+		}
+		if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, payload, ok, err := store.LatestSnapshot()
+	if err != nil || !ok {
+		t.Fatalf("latest: %v %v", ok, err)
+	}
+	var got Snapshot
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	f := got.Providers[0].Windows[0].Forecast
+	if f == nil || f.Source != "history" || !f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("expected history exhaustion in one hour, got %+v", f)
+	}
+	if want := "resets 3h · 100% in 1h"; f.Annotation != want {
+		t.Errorf("annotation=%q, want %q (ETA=%v)", f.Annotation, want, f.EstimatedExhaustionAt.Sub(f.ComputedAt))
+	}
+}
