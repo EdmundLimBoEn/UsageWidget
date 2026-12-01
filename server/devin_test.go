@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -166,5 +167,41 @@ func TestCognitionAliasNormalizesToDevin(t *testing.T) {
 	}
 	if len(snap.Providers[0].Windows) != 1 {
 		t.Fatalf("windows=%+v", snap.Providers[0].Windows)
+	}
+}
+
+func TestDevinCollectorRejects307Redirect(t *testing.T) {
+	testDevinCollectorRejectsRedirect(t, http.StatusTemporaryRedirect)
+}
+
+func TestDevinCollectorRejects308Redirect(t *testing.T) {
+	testDevinCollectorRejectsRedirect(t, http.StatusPermanentRedirect)
+}
+
+func testDevinCollectorRejectsRedirect(t *testing.T, status int) {
+	t.Helper()
+	var firstRequests, secondRequests atomic.Int32
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		secondRequests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(second.Close)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		firstRequests.Add(1)
+		w.Header().Set("Location", second.URL)
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(first.Close)
+
+	col := newDevinCollector("test-placeholder", first.URL, nil)
+	provider, msg, err := col.fetch(context.Background())
+	if err != nil || provider != nil || msg == "" {
+		t.Fatal("expected an unsuccessful credit balance response")
+	}
+	if got := firstRequests.Load(); got != 1 {
+		t.Fatalf("fixed endpoint got %d requests, want 1", got)
+	}
+	if got := secondRequests.Load(); got != 0 {
+		t.Fatalf("redirect target got %d requests, want 0", got)
 	}
 }
