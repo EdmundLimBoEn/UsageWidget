@@ -412,19 +412,6 @@ func consumptionUsedPercent(res limitsV1Resource) (float64, bool) {
 		}
 		return pct, true
 	}
-	if res.Used != nil && strings.EqualFold(res.Unit, "percent") {
-		u := *res.Used
-		if u < 0 {
-			u = 0
-		}
-		if u <= 1 {
-			return u * 100, true
-		}
-		if u > 100 {
-			return 100, true
-		}
-		return u, true
-	}
 	if res.Limit != nil && *res.Limit > 0 && res.Remaining != nil {
 		pct := (*res.Limit - *res.Remaining) / *res.Limit * 100
 		if pct < 0 {
@@ -444,6 +431,19 @@ func consumptionUsedPercent(res limitsV1Resource) (float64, bool) {
 			pct = 100
 		}
 		return pct, true
+	}
+	if res.Used != nil && strings.EqualFold(res.Unit, "percent") {
+		u := *res.Used
+		if u < 0 {
+			u = 0
+		}
+		if u <= 1 {
+			return u * 100, true
+		}
+		if u > 100 {
+			return 100, true
+		}
+		return u, true
 	}
 	return 0, false
 }
