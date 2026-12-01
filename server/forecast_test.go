@@ -194,3 +194,36 @@ func TestSaveSnapshotWithForecastsHistoryExhaustionAnnotation(t *testing.T) {
 		t.Errorf("annotation=%q, want %q (ETA=%v)", f.Annotation, want, f.EstimatedExhaustionAt.Sub(f.ComputedAt))
 	}
 }
+
+func TestSaveSnapshotWithForecastsPaceBeyondDurationRange(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	body := fmt.Sprintf(`{"schema":"crossusage.limits.v1","providers":{"codex":{"resources":{"session":{"unit":"percent","utilization":0.0000001,"used":0.00001,"limit":100,"resetsAt":%q,"windowSeconds":18000,"label":"Session"}}}}}`, reset.Format(time.RFC3339))
+	snap, err := Normalize([]byte(body), 5, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSnapshotWithForecasts(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_, payload, ok, err := store.LatestSnapshot()
+	if err != nil || !ok {
+		t.Fatalf("latest: %v %v", ok, err)
+	}
+	var got Snapshot
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	f := got.Providers[0].Windows[0].Forecast
+	if f == nil || f.Source != "pace" || f.ExhaustsBeforeReset || !f.EstimatedExhaustionAt.Equal(reset) {
+		t.Fatalf("expected reset fallback without exhaustion before reset, got %+v", f)
+	}
+	if f.ProjectedPercentAtReset == nil || *f.ProjectedPercentAtReset != 0 || f.Annotation != "resets 3h · ~0% by reset" {
+		t.Fatalf("expected by-reset projection, got %+v", f)
+	}
+}
