@@ -380,3 +380,36 @@ func TestCreditsRearmIsAtomicAndProviderScoped(t *testing.T) {
 		t.Fatalf("baseline not updated: %+v, %v, %v", state, ok, err)
 	}
 }
+
+func TestPruneWindowSamplesNanosecondCutoff(t *testing.T) {
+	for _, nanos := range []int{0, 500000000} {
+		now := time.Date(2026, 9, 1, 12, 0, 0, nanos, time.UTC)
+		cutoff := now.Add(-7 * 24 * time.Hour)
+		store, err := OpenStore(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		for _, at := range []time.Time{cutoff.Add(-time.Nanosecond), cutoff, cutoff.Add(time.Nanosecond)} {
+			if _, err := store.db.Exec("INSERT INTO window_samples(provider_id, window_id, reset_epoch, sampled_at, used_percent) VALUES(?,?,?,?,?)",
+				"codex", "codex.weekly", "epoch", at.Format(time.RFC3339Nano), 10); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.SaveSnapshotWithForecasts(&Snapshot{FetchedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			at   time.Time
+			want int
+		}{{cutoff.Add(-time.Nanosecond), 0}, {cutoff, 1}, {cutoff.Add(time.Nanosecond), 1}} {
+			var count int
+			if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples WHERE sampled_at=?", tc.at.Format(time.RFC3339Nano)).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != tc.want {
+				t.Errorf("cutoff %s, sample %s: count=%d, want %d", cutoff.Format(time.RFC3339Nano), tc.at.Format(time.RFC3339Nano), count, tc.want)
+			}
+		}
+	}
+}

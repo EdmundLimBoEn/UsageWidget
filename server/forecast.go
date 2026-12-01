@@ -27,7 +27,7 @@ type usageSample struct {
 }
 
 func forecastWindowTx(tx *sql.Tx, windowID, epoch string, resetsAt time.Time, current float64, now time.Time) (*WindowForecast, error) {
-	rows, err := tx.Query(`SELECT sampled_at, used_percent FROM window_samples WHERE window_id=? AND reset_epoch=? AND sampled_at>=? ORDER BY id`, windowID, epoch, now.Add(-24*time.Hour).UTC().Format(time.RFC3339Nano))
+	rows, err := tx.Query(`SELECT sampled_at, used_percent FROM window_samples WHERE window_id=? AND reset_epoch=? AND `+windowSampleTimeKey+`>=? ORDER BY id`, windowID, epoch, now.Add(-24*time.Hour).UTC().Format(windowSampleTimeLayout))
 	if err != nil {
 		return nil, fmt.Errorf("store: query forecast samples: %w", err)
 	}
