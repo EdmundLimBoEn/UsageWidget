@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"testing"
 )
 
@@ -107,6 +108,51 @@ func TestLoadConfigAPNsEnabledWhenAllVarsPresent(t *testing.T) {
 	}
 	if !cfg.APNsEnabled() {
 		t.Fatalf("expected APNs enabled when all vars present")
+	}
+}
+
+func TestLoadConfigAPNsEnvironment(t *testing.T) {
+	t.Setenv("USAGEWIDGET_TOKEN", validTestToken)
+	t.Setenv("MAX_DEVICES", "")
+	t.Setenv("APNS_KEY_PATH", "/tmp/key.p8")
+	t.Setenv("APNS_KEY_ID", "KEYID")
+	t.Setenv("APNS_TEAM_ID", "TEAMID")
+	t.Setenv("APNS_BUNDLE_ID", "systems.edmundlim.UsageWidget")
+	for _, tc := range []struct {
+		name    string
+		env     string
+		want    string
+		wantErr bool
+	}{
+		{name: "sandbox", env: "sandbox", want: "sandbox"},
+		{name: "production", env: "production", want: "production"},
+		{name: "unset", want: "sandbox"},
+		{name: "typo", env: "prodution", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APNS_ENV", tc.env)
+			if tc.name == "unset" {
+				if err := os.Unsetenv("APNS_ENV"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := LoadConfig()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected invalid APNS_ENV to be rejected")
+				}
+				if cfg != (Config{}) {
+					t.Fatalf("expected no usable config on error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if cfg.APNsEnv != tc.want {
+				t.Fatalf("APNsEnv = %q, want %q", cfg.APNsEnv, tc.want)
+			}
+		})
 	}
 }
 
