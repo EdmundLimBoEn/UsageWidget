@@ -325,10 +325,10 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 
 	p.dispatchAlerts(ctx, changed, &result)
 
+	remainingWidgets := 0
 	if changed {
 		widgetCtx, cancelWidgets := context.WithTimeout(ctx, widgetDeliveryBudget)
 		defer cancelWidgets()
-		remainingWidgets := 0
 		for _, device := range devices {
 			if device.WidgetToken != "" {
 				remainingWidgets++
@@ -367,6 +367,9 @@ func (p *Poller) dispatch(ctx context.Context, changed bool) dispatchResult {
 	count := result.Delivery.WidgetRefresh
 	result.WidgetPhase.Count = count
 	switch {
+	case remainingWidgets > 0:
+		result.WidgetPhase.Status = DeliveryWarning
+		result.WidgetPhase.Detail = fmt.Sprintf("widget delivery interrupted: %d unattempted", remainingWidgets)
 	case count.Attempted == 0:
 		result.WidgetPhase.Detail = "no eligible APNs tokens"
 	case count.Failed > 0:
