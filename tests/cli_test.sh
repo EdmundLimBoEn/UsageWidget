@@ -58,4 +58,30 @@ EOF
   ! grep -q '^apns:' "$TEST_DIR/show"
 done
 
+# Execute the remote status command locally with a systemctl stub.
+printf 'USAGEWIDGET_DEPLOY_HOST=status.example\n' >"$CONFIG"
+export USAGEWIDGET_CONFIG="$CONFIG"
+ssh() {
+  [[ $# == 4 && $1 == -o && $2 == BatchMode=yes && $3 == status.example ]] || return 99
+  bash -c "$4"
+}
+systemctl() {
+  [[ $* == "status usagewidget --no-pager" ]] || return 99
+  printf '%s\n' "$SERVICE_STATE"
+  printf 'detail %s\n' {1..40}
+  return "$SERVICE_EXIT"
+}
+export -f ssh systemctl
+export SERVICE_STATE=active SERVICE_EXIT=0
+"$ROOT/cli/usagewidget" status >"$TEST_DIR/status"
+[[ $(head -1 "$TEST_DIR/status") == active ]]
+[[ $(wc -l <"$TEST_DIR/status") == 30 ]]
+
+SERVICE_STATE=inactive SERVICE_EXIT=3
+status=0
+"$ROOT/cli/usagewidget" status >"$TEST_DIR/status" || status=$?
+[[ "$status" == 3 ]] || { echo "Expected inactive status exit 3, got $status" >&2; exit 1; }
+[[ $(head -1 "$TEST_DIR/status") == inactive ]]
+[[ $(wc -l <"$TEST_DIR/status") == 30 ]]
+
 echo "cli tests passed"
