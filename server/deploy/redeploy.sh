@@ -4,14 +4,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HOST="${USAGEWIDGET_DEPLOY_HOST:-}"
-BIN_LOCAL="${TMPDIR:-/tmp}/usagewidgetd"
-COLLECTOR_LOCAL="${TMPDIR:-/tmp}/usagewidget-collector"
-COLLECTOR_OVERRIDE_LOCAL="${TMPDIR:-/tmp}/usagewidget-collector-user.conf"
 
 if [[ -z "$HOST" ]]; then
   echo "USAGEWIDGET_DEPLOY_HOST is required (for example: deploy@example-host)" >&2
   exit 1
 fi
+
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/usagewidget-redeploy.XXXXXXXX")"
+BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
+trap 'rm -rf -- "$BUILD_DIR"' EXIT
+BIN_LOCAL="$BUILD_DIR/usagewidgetd"
+COLLECTOR_LOCAL="$BUILD_DIR/usagewidget-collector"
+COLLECTOR_OVERRIDE_LOCAL="$BUILD_DIR/usagewidget-collector-user.conf"
 
 REMOTE_ARCH="$(ssh -o BatchMode=yes "$HOST" uname -m)"
 case "$REMOTE_ARCH" in
