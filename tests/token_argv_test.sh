@@ -23,6 +23,9 @@ check_argv() {
 }
 argv_curl() {
   check_argv "$@" || return 1
+  if [[ -n ${ARGV_TEST_HEALTH_URL:-} ]]; then
+    [[ " $* " == *" $ARGV_TEST_HEALTH_URL "* ]] || return 1
+  fi
   local output="" code=false header=false line
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -43,7 +46,7 @@ argv_curl() {
 curl() { argv_curl "$@"; }
 awk() {
   check_argv "$@" || return 1
-  echo awk >>"$ARGV_TEST_CALLS"
+  if [[ -n ${USAGEWIDGET_ROTATION_TOKEN:-} ]]; then echo awk >>"$ARGV_TEST_CALLS"; fi
   command awk "$@"
 }
 export -f check_argv curl argv_curl
@@ -63,6 +66,10 @@ for case_name in cli health doctor rotate rollback macos redeploy; do
     rm -f "$ARGV_TEST_FAILURE"
     : >"$ARGV_TEST_CALLS"
     printf 'USAGEWIDGET_URL=http://localhost:8377\nUSAGEWIDGET_TOKEN=%s\nOTHER=preserved\n' "$ARGV_TEST_OLD" >"$ENV_FILE"
+    if [[ $case_name == health || $case_name == doctor || $case_name == macos ]]; then
+      printf 'LISTEN_ADDR="127.0.0.1:18377"\n' >>"$ENV_FILE"
+      export ARGV_TEST_HEALTH_URL=http://127.0.0.1:18377/v1/health
+    fi
     case "$case_name" in
       cli)
         USAGEWIDGET_CONFIG="$ENV_FILE" "$ROOT/cli/usagewidget" health >"$TEST_DIR/result"
@@ -86,10 +93,12 @@ for case_name in cli health doctor rotate rollback macos redeploy; do
       macos)
         # Exercise the actual health-check section without installing services.
         sleep() { :; }
-        export -f sleep
-        sed -n '/^set -a; source/,$p' "$ROOT/server/deploy/install-macos.sh" |
+        tailscale() { [[ ${*: -1} == http://127.0.0.1:18377 ]] || exit 1; }
+        export tailscale=tailscale
+        export -f sleep tailscale
+        sed -n '/^source "\$ENV_FILE"/,$p' "$ROOT/server/deploy/install-macos.sh" |
           sed '/^printf '\''UsageWidget is healthy/,$d' >"$TEST_DIR/health.sh"
-        bash "$TEST_DIR/health.sh" >"$TEST_DIR/result"
+        bash -e "$TEST_DIR/health.sh" >"$TEST_DIR/result"
         [[ $(wc -l <"$ARGV_TEST_CALLS") -eq 2 ]] ;;
       redeploy)
         printf 'LISTEN_ADDR=127.0.0.1:18377\n' >>"$ENV_FILE"

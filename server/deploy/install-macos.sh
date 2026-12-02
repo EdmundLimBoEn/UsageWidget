@@ -68,13 +68,16 @@ EOF
 launchctl bootout "gui/$(id -u)/systems.edmundlim.usagewidget.server" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 launchctl kickstart -k "gui/$(id -u)/systems.edmundlim.usagewidget.server"
-$tailscale serve --bg --https=443 --set-path=/usagewidget http://127.0.0.1:8377 >/dev/null
-
-set -a; source "$ENV_FILE"; set +a
+source "$ENV_FILE"
+listen_addr="${LISTEN_ADDR:-127.0.0.1:8377}"
+port="${listen_addr##*:}"
+[[ $listen_addr == *:* && $port =~ ^[0-9]{1,5}$ ]] && (( 10#$port > 0 && 10#$port <= 65535 )) || die "invalid LISTEN_ADDR port"
+local_url="http://127.0.0.1:$((10#$port))"
+$tailscale serve --bg --https=443 --set-path=/usagewidget "$local_url" >/dev/null
 for _ in {1..30}; do
-  curl -fsS -H @- http://127.0.0.1:8377/v1/health <<<"Authorization: Bearer $USAGEWIDGET_TOKEN" >/dev/null 2>&1 && break
+  curl -fsS -H @- "$local_url/v1/health" <<<"Authorization: Bearer $USAGEWIDGET_TOKEN" >/dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS -H @- http://127.0.0.1:8377/v1/health <<<"Authorization: Bearer $USAGEWIDGET_TOKEN" >/dev/null || die "installed server failed its health check"
+curl -fsS -H @- "$local_url/v1/health" <<<"Authorization: Bearer $USAGEWIDGET_TOKEN" >/dev/null || die "installed server failed its health check"
 printf 'UsageWidget is healthy at %s\n' "$public_url"
 USAGEWIDGET_TOKEN="$USAGEWIDGET_TOKEN" exec "$ROOT/bin/usagewidget-qr" -url "$public_url"
