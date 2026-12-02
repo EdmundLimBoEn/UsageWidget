@@ -264,8 +264,10 @@ func normalizeLimitsV1(body []byte, pollIntervalMinutes int, fetchedAt time.Time
 		if !keepPlanProvider(p) {
 			continue
 		}
-		if existing, ok := byID[id]; ok && (len(existing.Windows) > 0 || len(p.Windows) == 0) {
-			continue
+		if existing, ok := byID[id]; ok {
+			if len(p.Windows) == 0 || (len(existing.Windows) > 0 && (!existing.Stale || p.Stale)) {
+				continue
+			}
 		}
 		byID[id] = p
 	}

@@ -146,15 +146,21 @@ func TestNormalizeLimitsV1ProviderAliasPrecedence(t *testing.T) {
 	const twenty = `{"resources":{"session":{"unit":"percent","used":20,"limit":100}}}`
 	const eighty = `{"resources":{"session":{"unit":"percent","used":80,"limit":100}}}`
 	const stale = `{"stale":true,"resources":{}}`
+	const staleTwenty = `{"stale":true,"resources":{"session":{"unit":"percent","used":20,"limit":100}}}`
+	const staleEighty = `{"stale":true,"resources":{"session":{"unit":"percent","used":80,"limit":100}}}`
 	fetchedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, id, first, second string
 		want                    float64
+		wantStale               bool
 	}{
-		{"canonical", "codex", `"codex":` + twenty, `"codex_cli":` + eighty, 20},
-		{"canonical without windows", "codex", `"codex":` + stale, `"codex_cli":` + eighty, 80},
-		{"alias without windows", "codex", `"codex":` + twenty, `"codex_cli":` + stale, 20},
-		{"aliases only", "cursor", `"cursor_ai":` + twenty, `"cursor_ide":` + eighty, 20},
+		{"canonical", "codex", `"codex":` + twenty, `"codex_cli":` + eighty, 20, false},
+		{"canonical without windows", "codex", `"codex":` + stale, `"codex_cli":` + eighty, 80, false},
+		{"alias without windows", "codex", `"codex":` + twenty, `"codex_cli":` + stale, 20, false},
+		{"stale canonical with windows", "codex", `"codex":` + staleTwenty, `"codex_cli":` + eighty, 80, false},
+		{"stale alias with windows", "codex", `"codex":` + twenty, `"codex_cli":` + staleEighty, 20, false},
+		{"both stale with windows", "codex", `"codex":` + staleTwenty, `"codex_cli":` + staleEighty, 20, true},
+		{"aliases only", "cursor", `"cursor_ai":` + twenty, `"cursor_ide":` + eighty, 20, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, entries := range []string{tc.first + "," + tc.second, tc.second + "," + tc.first} {
@@ -168,8 +174,8 @@ func TestNormalizeLimitsV1ProviderAliasPrecedence(t *testing.T) {
 						t.Fatalf("expected exactly one provider, got %+v", snap.Providers)
 					}
 					p := snap.Providers[0]
-					if p.ID != tc.id || len(p.Windows) != 1 || p.Windows[0].UsedPercent != tc.want {
-						t.Fatalf("pass %d: expected %s at %g%%, got %+v", i, tc.id, tc.want, p)
+					if p.ID != tc.id || p.Stale != tc.wantStale || len(p.Windows) != 1 || p.Windows[0].UsedPercent != tc.want {
+						t.Fatalf("pass %d: expected %s at %g%% (stale=%t), got %+v", i, tc.id, tc.want, tc.wantStale, p)
 					}
 				}
 			}
