@@ -73,8 +73,6 @@ CREATE TABLE IF NOT EXISTS window_samples (
 );
 CREATE INDEX IF NOT EXISTS window_samples_lookup
 	ON window_samples(window_id, reset_epoch, sampled_at);
-CREATE INDEX IF NOT EXISTS window_samples_expiry
-	ON window_samples(` + windowSampleTimeKey + `);
 CREATE TABLE IF NOT EXISTS alert_rules (
 	provider_id TEXT NOT NULL,
 	window_id TEXT NOT NULL DEFAULT '',
@@ -164,7 +162,8 @@ func OpenStoreWithDeviceLimit(dbPath string, maxDevices int) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: begin migrations: %w", err)
 	}
-	if _, err := tx.Exec(schema); err != nil {
+	// Keep schema a standalone SQL literal for restore and update fixtures.
+	if _, err := tx.Exec(schema + `CREATE INDEX IF NOT EXISTS window_samples_expiry ON window_samples(` + windowSampleTimeKey + `);`); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, fmt.Errorf("store: apply schema: %w", err)
