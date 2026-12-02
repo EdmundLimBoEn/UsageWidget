@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
 import worker from "../worker/install.js";
+import config from "../cloudflare.config.ts";
+
+assert.equal(config.entrypoint, "./worker/install.js");
+for (const path of ["/install.sh", "/install.ps1"]) {
+  const routes = config.triggers.filter(route =>
+    route.type === "fetch" &&
+    route.pattern === `usagewidget.edmundlim.systems${path}` &&
+    route.zone === "edmundlim.systems"
+  );
+  assert.equal(routes.length, 1, `expected one deployment route for ${path}`);
+}
 
 const unixResponse = await worker.fetch(new Request("https://usagewidget.edmundlim.systems/install.sh"));
 assert.equal(unixResponse.status, 200);
