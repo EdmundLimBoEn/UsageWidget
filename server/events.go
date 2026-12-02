@@ -101,6 +101,11 @@ func (e *EventEngine) processDetailed(snap Snapshot, s Settings, now time.Time) 
 			if err := e.store.expireWindowAlerts(w, rule); err != nil {
 				return EventProcessResult{}, err
 			}
+			if w.ResetsAt == nil {
+				if err := e.store.rearmResetlessThresholds(w, rule); err != nil {
+					return EventProcessResult{}, err
+				}
+			}
 			prev, had, err := e.store.GetWindowState(w.ID)
 			if err != nil {
 				return EventProcessResult{}, err
