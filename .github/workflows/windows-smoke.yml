@@ -51,7 +51,7 @@ jobs:
             [ref]$parseErrors
           ) | Out-Null
           if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
-          go build -o usagewidgetd.exe ./cmd/usagewidgetd
+          go build -trimpath -o usagewidgetd.exe ./cmd/usagewidgetd
           go build -o usagewidget-qr.exe ./cmd/usagewidget-qr
         working-directory: server
       - name: Test Windows installer Serve failure
@@ -78,6 +78,8 @@ jobs:
           $env:CROSSUSAGE_URL = "http://127.0.0.1:18765/usage"
           $env:DB_PATH = "$env:RUNNER_TEMP\usagewidget-smoke.db"
           $env:LISTEN_ADDR = "127.0.0.1:18377"
+          $env:GOROOT = Join-Path $env:RUNNER_TEMP "missing-goroot"
+          $env:ZONEINFO = Join-Path $env:RUNNER_TEMP "missing-zoneinfo"
           $daemon = Start-Process -FilePath ".\usagewidgetd.exe" -PassThru
           try {
             $headers = @{ Authorization = "Bearer $env:USAGEWIDGET_TOKEN" }
@@ -91,6 +93,8 @@ jobs:
             if ($health.collector.source -ne "crossusage-http") {
               throw "Windows smoke selected collector source '$($health.collector.source)' instead of crossusage-http"
             }
+            $settings = Invoke-RestMethod -Method Put -Headers $headers -Uri "http://127.0.0.1:18377/v1/settings" -ContentType "application/json" -Body '{"quietHours":{"enabled":false,"startMinute":1320,"endMinute":420,"timeZone":"Asia/Singapore"}}'
+            if ($settings.quietHours.timeZone -ne "Asia/Singapore") { throw "Windows IANA timezone validation failed" }
             $lastPollError = $null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
               try {
