@@ -81,4 +81,38 @@ tailscale() { [[ ${*: -1} == http://127.0.0.1:18377 ]]; }
 PUBLIC_URL=https://example.ts.net/usagewidget
 configure_serve
 
+# Exercise the download handoff with a real archive and a harmless installer.
+RELEASE_DIR="$TEST_DIR/release"
+export TMPDIR="$TEST_DIR/downloads"
+export UPDATE_ARGS="$TEST_DIR/update-args"
+export UPDATE_STATUS=0
+mkdir -p "$RELEASE_DIR/usagewidget-2.0.0-linux-amd64" "$TMPDIR"
+asset=usagewidget-2.0.0-linux-amd64.tar.gz
+cat >"$RELEASE_DIR/usagewidget-2.0.0-linux-amd64/server-install.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$UPDATE_ARGS"
+exit "$UPDATE_STATUS"
+EOF
+chmod +x "$RELEASE_DIR/usagewidget-2.0.0-linux-amd64/server-install.sh"
+(cd "$RELEASE_DIR" && tar -czf "$asset" usagewidget-2.0.0-linux-amd64 && sha256sum "$asset" >"$asset.sha256")
+check_platform() { HOST_ARCH=amd64; }
+systemctl() { printf 'fixture\n'; }
+curl() {
+  [[ $3 == 3 && $4 == -o ]]
+  cp "$RELEASE_DIR/${6##*/}" "$5"
+}
+REQUESTED_VERSION=2.0.0
+for UPDATE_STATUS in 0 42; do
+  set +e
+  (set -e; do_update)
+  result=$?
+  set -e
+  [[ $result == "$UPDATE_STATUS" ]]
+  [[ $(cat "$UPDATE_ARGS") == $'install\n--version\n2.0.0\n--collector-user\nfixture\n--public-url\nhttps://example.test' ]]
+  if [[ -n $(find "$TMPDIR" -mindepth 1 -print -quit) ]]; then
+    echo "update left temporary release files behind" >&2
+    exit 1
+  fi
+done
+
 echo "installer tests passed"
