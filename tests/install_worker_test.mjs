@@ -33,6 +33,12 @@ assert.match(windowsScript, /private iPhone setup QR will appear below/);
 assert.match(windowsScript, /Expand-Archive/);
 assert.match(windowsScript, /install-server\.ps1/);
 
+// Both bootstrappers must stop only the daemon at the destination executable.
+for (const script of [unixScript.replaceAll('\\$', '$').replaceAll('\\\\', '\\'), windowsScript]) {
+  assert.match(script, /\$app=Join-Path \$env:LOCALAPPDATA 'UsageWidget\\App';\s*\$daemon=Join-Path \$app 'bin\\usagewidgetd\.exe';\s*Get-Process usagewidgetd -ErrorAction SilentlyContinue\|Where-Object \{ \$_\.Path -ieq \$daemon \}\|Stop-Process -Force;/);
+  assert.doesNotMatch(script, /Get-Process usagewidgetd -ErrorAction SilentlyContinue\s*\|\s*Stop-Process/);
+}
+
 const landing = await worker.fetch(new Request("https://usagewidget.edmundlim.systems/"));
 const landingText = await landing.text();
 assert.match(landingText, /UsageWidget SSH server installer/);
