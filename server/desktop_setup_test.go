@@ -23,6 +23,16 @@ func TestDesktopSetupDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if wantDB := os.Getenv("SETUP_TEST_DB"); wantDB != "" {
+		if cfg.DBPath != wantDB {
+			t.Fatal("daemon selected the wrong database")
+		}
+		store, err := OpenStore(cfg.DBPath)
+		if err != nil {
+			t.Fatal("daemon could not open the installed database")
+		}
+		store.Close()
+	}
 	wantURL := os.Getenv("SETUP_TEST_URL")
 	if cfg.CrossUsageURL != wantURL {
 		t.Fatal("persisted configuration did not select the requested source")
@@ -111,7 +121,21 @@ func TestDesktopFreshSetupSource(t *testing.T) {
 				for _, name := range []string{"tailscale", "tailscale.exe"} {
 					write("bin/"+name, "#!/bin/sh\nprintf '%s\\n' '{\"Self\":{\"DNSName\":\"setup.test.\"}}'\n")
 				}
-				write("bin/launchctl", "#!/bin/sh\nif [ \"$1\" = kickstart ]; then exec bash \"$SETUP_TEST_DIR/start-server.sh\"; fi\n")
+				write("bin/launchctl", `#!/usr/bin/env python3
+import os
+import plistlib
+import sys
+
+if sys.argv[1] == "kickstart":
+    with open(os.path.join(os.environ["HOME"], "Library/LaunchAgents/systems.edmundlim.usagewidget.server.plist"), "rb") as f:
+        agent = plistlib.load(f)
+    env = os.environ.copy()
+    env.pop("USAGEWIDGET_DATA_DIR", None)
+    env.pop("CROSSUSAGE_URL", None)
+    env.update(agent.get("EnvironmentVariables", {}))
+    args = agent["ProgramArguments"]
+    os.execve(args[0], args, env)
+`)
 				url := ""
 				if explicitURL {
 					url = "http://127.0.0.1:6736/v1/limits?provider=cursor&provider=claude"
@@ -138,24 +162,41 @@ function Invoke-RestMethod {}
 						cli += ".exe"
 					}
 				}
+				dataDir := filepath.Join(dir, "UsageWidget")
+				if script == "install-macos.sh" {
+					dataDir = filepath.Join(dir, "Custom Data & Settings")
+				}
 				cmd := exec.Command(shellPath, args...)
 				// Use a clean environment, including a temporary home: never read the
 				// developer's configuration or run host service/network commands.
 				cmd.Env = []string{
 					"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
 					"HOME=" + dir, "LOCALAPPDATA=" + dir, "USERNAME=setup-test",
-					"USAGEWIDGET_DATA_DIR=" + filepath.Join(dir, "UsageWidget"),
+					"USAGEWIDGET_DATA_DIR=" + dataDir,
 					"CROSSUSAGE_URL=" + url, "SETUP_TEST_URL=" + url,
 					"USAGEWIDGET_SETUP_TEST=1", "SETUP_TEST_EXECUTABLE=" + executable,
 					"SETUP_TEST_DIR=" + dir, "SETUP_TEST_ENTRY=" + entry,
 					"SETUP_TEST_CLI=" + cli, "SETUP_TEST_CLI_CALLED=" + filepath.Join(dir, "cli-called"),
 					"SETUP_TEST_DONE=" + filepath.Join(dir, "done"),
 				}
+				if script == "install-macos.sh" {
+					cmd.Env = append(cmd.Env, "SETUP_TEST_DB="+filepath.Join(dataDir, "usagewidget.db"))
+				}
 				if output, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("setup failed: %v\n%s", err, output)
 				}
 				if _, err := os.Stat(filepath.Join(dir, "done")); err != nil {
 					t.Fatal("daemon did not verify persisted configuration")
+				}
+				if script == "install-macos.sh" {
+					for _, name := range []string{"server.env", "usagewidget.db"} {
+						if _, err := os.Stat(filepath.Join(dataDir, name)); err != nil {
+							t.Fatalf("missing installed %s", name)
+						}
+						if _, err := os.Stat(filepath.Join(dir, "Library/Application Support/UsageWidget", name)); !os.IsNotExist(err) {
+							t.Fatalf("unexpected default %s", name)
+						}
+					}
 				}
 				if _, err := os.Stat(filepath.Join(dir, "cli-called")); !os.IsNotExist(err) {
 					t.Fatal("setup invoked the discovered CLI")
