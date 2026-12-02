@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,6 +83,42 @@ func TestPollerSavesSnapshot(t *testing.T) {
 	snapshot := latestSnap(t, store)
 	if snapshot.Stale || len(snapshot.Providers) != 1 || snapshot.Providers[0].ID != "codex" {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+}
+
+func TestPollerRejectsOlderLimitsReading(t *testing.T) {
+	poller, store, _, client := newPollerHarness(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	observed := now.Add(-time.Minute)
+	reset := now.Add(time.Hour)
+	reading := func(at time.Time, used int) string {
+		return fmt.Sprintf(`{"schema":"crossusage.limits.v1","generatedAt":%q,"providers":{"codex":{"resources":{"session":{"unit":"percent","used":%d,"limit":100,"resetsAt":%q}}}}}`, at.Format(time.RFC3339), used, reset.Format(time.RFC3339))
+	}
+	body := reading(observed, 30)
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		return testHTTPResponse(http.StatusOK, body), nil
+	})}
+	if result := poller.PollNow(t.Context()); !result.Success {
+		t.Fatalf("seed poll failed: %+v", result)
+	}
+	first := latestSnap(t, store)
+	body = reading(observed.Add(-24*time.Hour), 95)
+	if result := poller.PollNow(t.Context()); result.Success || result.Events != 0 || result.SnapshotChanged {
+		t.Fatalf("older reading accepted: %+v", result)
+	}
+	if got := latestSnap(t, store); !got.FetchedAt.Equal(first.FetchedAt) || got.Providers[0].Windows[0].UsedPercent != 30 {
+		t.Fatalf("older reading replaced snapshot: %+v", got)
+	}
+	if !first.FetchedAt.Equal(observed) {
+		t.Fatalf("snapshot time = %v, want observation time %v", first.FetchedAt, observed)
+	}
+	var samples int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples").Scan(&samples); err != nil || samples != 1 {
+		t.Fatalf("history samples = %d, err = %v; want one sample", samples, err)
+	}
+	body = reading(observed.Add(time.Second), 95)
+	if result := poller.PollNow(t.Context()); !result.Success || result.Events == 0 {
+		t.Fatalf("newer danger reading not processed: %+v", result)
 	}
 }
 
