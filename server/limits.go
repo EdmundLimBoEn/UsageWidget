@@ -240,6 +240,9 @@ func normalizeLimitsV1(body []byte, pollIntervalMinutes int, fetchedAt time.Time
 	if err := json.Unmarshal(body, &env); err != nil {
 		return Snapshot{}, fmt.Errorf("normalize crossusage: decode limits.v1: %w", err)
 	}
+	if observedAt, ok := parseLimitsTime(env.GeneratedAt); ok {
+		fetchedAt = observedAt.UTC()
+	}
 	byID := make(map[string]Provider, len(env.Providers)+len(env.Errors))
 	rawIDs := make([]string, 0, len(env.Providers))
 	for rawID := range env.Providers {

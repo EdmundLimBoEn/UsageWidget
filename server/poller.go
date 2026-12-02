@@ -217,6 +217,22 @@ func (p *Poller) pollOnceUnlocked(ctx context.Context) (result PollResult) {
 		result.Error = err.Error()
 		return result
 	}
+	_, payload, ok, err := p.store.LatestSnapshot()
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	if ok {
+		var previous Snapshot
+		if err := json.Unmarshal(payload, &previous); err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		if snapshot.FetchedAt.Before(previous.FetchedAt) {
+			result.Error = "upstream observation predates last accepted snapshot"
+			return result
+		}
+	}
 	p.preserveLastKnownProviderUsage(&snapshot)
 
 	changed := p.snapshotChanged(snapshot)
