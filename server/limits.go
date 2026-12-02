@@ -378,6 +378,9 @@ func limitsResourceWindows(providerID string, resources map[string]limitsV1Resou
 		}
 		title := limitsWindowTitle(providerID, key, res.Label, label)
 		if label == "" {
+			label = inferWindowLabel(res.Label, "")
+		}
+		if label == "" {
 			label = inferWindowLabel(title, key)
 		}
 		var resetsAt *time.Time

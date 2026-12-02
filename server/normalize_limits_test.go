@@ -101,6 +101,28 @@ func TestNormalizeCursorFourteenDayWindow(t *testing.T) {
 	}
 }
 
+func TestNormalizeCursorLimitsResourceLabelFourteenDayWindow(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	body := `{"schema":"crossusage.limits.v1","providers":{"cursor":{"resources":{"total-usage":{"unit":"percent","used":50,"limit":100,"utilization":0.5,"label":"14d","resetsAt":"2026-09-08T12:00:00Z"}}}}}`
+	snap, err := Normalize([]byte(body), 5, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Providers) != 1 || snap.Providers[0].ID != "cursor" || len(snap.Providers[0].Windows) != 1 {
+		t.Fatalf("expected one Cursor window, got %+v", snap.Providers)
+	}
+	w := snap.Providers[0].Windows[0]
+	if w.Title != "Plan" {
+		t.Errorf("Title = %q, want Plan", w.Title)
+	}
+	if w.WindowLabel != "14d" {
+		t.Errorf("WindowLabel = %q, want 14d", w.WindowLabel)
+	}
+	if w.PaceForecast == nil || w.PaceForecast.BasedOnHours != 168 {
+		t.Errorf("PaceForecast = %+v, want BasedOnHours = 168", w.PaceForecast)
+	}
+}
+
 func TestNormalizeCursorTextOnlyFourteenDayWindow(t *testing.T) {
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	body := `[{"providerId":"cursor","lines":[{"type":"progress","label":"14d","used":50,"limit":100,"format":{"kind":"percent"},"resetsAt":"2026-09-08T12:00:00Z"}]}]`
