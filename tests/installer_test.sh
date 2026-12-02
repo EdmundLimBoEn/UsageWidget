@@ -72,4 +72,13 @@ for pass in fresh existing repeated; do
   fi
 done
 
+# The Serve target and health URL follow the persisted port, including quoted
+# systemd configuration. Missing LISTEN_ADDR preserves the daemon default.
+[[ $(local_url) == http://127.0.0.1:8377 ]]
+printf 'LISTEN_ADDR="127.0.0.1:18377"\n' >>"$ENV_FILE"
+[[ $(local_url) == http://127.0.0.1:18377 ]]
+tailscale() { [[ ${*: -1} == http://127.0.0.1:18377 ]]; }
+PUBLIC_URL=https://example.ts.net/usagewidget
+configure_serve
+
 echo "installer tests passed"

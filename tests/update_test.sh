@@ -63,6 +63,7 @@ systemctl() {
   fi
 }
 curl() {
+  [[ " $* " == *" http://127.0.0.1:18377/v1/health "* ]] || return 1
   local output=""
   while [[ $# -gt 0 ]]; do
     case "$1" in -o) output=$2; shift 2 ;; *) shift ;; esac
@@ -103,6 +104,7 @@ for PATH_STYLE in plain double single relative; do
     single) printf "DB_PATH='%s'\n" "$DB_FILE" ;;
     relative) printf 'DB_PATH="custom database.db"\n' ;;
   esac >>"$ENV_FILE"
+  printf 'LISTEN_ADDR="127.0.0.1:18377"\n' >>"$ENV_FILE"
 for MODE in success stale missing-version unhealthy restart-failure fresh backup-failure backup-wal-failure backup-start-failure rollback-unhealthy same-version-success same-version-failure; do
   rm -rf -- "$BACKUP_DIR"
   mkdir -p "$BACKUP_DIR"

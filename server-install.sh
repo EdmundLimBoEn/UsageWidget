@@ -9,7 +9,6 @@ DATA_DIR=/var/lib/usagewidget
 ENV_FILE="$CONFIG_DIR/env"
 COLLECTOR_ENV="$CONFIG_DIR/collector.env"
 BACKUP_DIR=/var/backups/usagewidget
-LOCAL_URL=http://127.0.0.1:8377
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST="$SCRIPT_DIR/release-manifest.json"
 ACTION=install
@@ -69,7 +68,8 @@ check_platform() {
   map_arch "$(uname -m)"
   [[ -d /run/systemd/system ]] || die "systemd is required"
   for tool in curl jq sha256sum tar install openssl systemctl ss; do need "$tool"; done
-  if ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq '(^|:)8377$'; then :; elif ! systemctl is-active --quiet usagewidget 2>/dev/null; then die "loopback port 8377 is already in use"; fi
+  local port; port="$(listen_port)" || die "invalid LISTEN_ADDR port"
+  if ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "(^|:)$port$"; then :; elif ! systemctl is-active --quiet usagewidget 2>/dev/null; then die "loopback port $port is already in use"; fi
 }
 
 map_arch() {
@@ -78,7 +78,7 @@ map_arch() {
 
 read_env() { local key=$1; [[ -r $ENV_FILE ]] || return 1; sed -n "s/^${key}=//p" "$ENV_FILE" | tail -1; }
 # Decode EnvironmentFile values without evaluating shell expansions or commands.
-# Keep this separate from read_env for database path resolution.
+# Keep this separate from read_env, which returns raw values.
 read_systemd_env() {
   local key=$1
   [[ -r $ENV_FILE ]] || return 1
@@ -139,10 +139,25 @@ read_systemd_env() {
   ' "$ENV_FILE"
 }
 
+listen_port() {
+  local addr port
+  addr="$(read_systemd_env LISTEN_ADDR || true)"
+  addr="${addr:-127.0.0.1:8377}"
+  port="${addr##*:}"
+  [[ $addr == *:* && $port =~ ^[0-9]{1,5}$ ]] && (( 10#$port > 0 && 10#$port <= 65535 )) || return 1
+  printf '%d' "$((10#$port))"
+}
+
+local_url() {
+  local port; port="$(listen_port)" || return 1
+  printf 'http://127.0.0.1:%s' "$port"
+}
+
 health_ok() {
-  local token code expected_version="${1:-}"
+  local token code url expected_version="${1:-}"
   token="$(read_env USAGEWIDGET_TOKEN || true)"; [[ ${#token} -ge 32 ]] || return 1
-  code="$(curl -s --max-time 12 -o /tmp/usagewidget-health.$$ -w '%{http_code}' -H @- "$LOCAL_URL/v1/health" <<<"Authorization: Bearer $token" || true)"
+  url="$(local_url)" || return 1
+  code="$(curl -s --max-time 12 -o /tmp/usagewidget-health.$$ -w '%{http_code}' -H @- "$url/v1/health" <<<"Authorization: Bearer $token" || true)"
   [[ $code == 200 ]] && jq -e --arg version "$expected_version" '.service=="ok" and .database==true and ($version=="" or .version==$version)' /tmp/usagewidget-health.$$ >/dev/null 2>&1
   local result=$?; rm -f /tmp/usagewidget-health.$$; return "$result"
 }
@@ -383,7 +398,8 @@ install_release() {
 
 configure_serve() {
   [[ $PUBLIC_URL == *".ts.net/usagewidget" ]] || return 0
-  tailscale serve --bg --yes --https=443 --set-path=/usagewidget http://127.0.0.1:8377 >/dev/null
+  local url; url="$(local_url)" || die "invalid LISTEN_ADDR port"
+  tailscale serve --bg --yes --https=443 --set-path=/usagewidget "$url" >/dev/null
 }
 
 print_qr() {
@@ -436,7 +452,7 @@ do_update() {
 do_doctor() {
   local service=false database=false schema=0 version=unknown collector=unknown apns=false
   systemctl is-active --quiet usagewidget 2>/dev/null && service=true
-  if health_ok; then local token; token="$(read_env USAGEWIDGET_TOKEN)"; local health; health="$(curl -fsS -H @- "$LOCAL_URL/v1/health" <<<"Authorization: Bearer $token")"; schema="$(jq -r '.schemaVersion // 0' <<<"$health")"; version="$(jq -r '.version // "unknown"' <<<"$health")"; collector="$(jq -r '.collector.status // "unknown"' <<<"$health")"; apns="$(jq -r '.apns' <<<"$health")"; database=true; fi
+  if health_ok; then local token; token="$(read_env USAGEWIDGET_TOKEN)"; local health url; url="$(local_url)" || return 1; health="$(curl -fsS -H @- "$url/v1/health" <<<"Authorization: Bearer $token")"; schema="$(jq -r '.schemaVersion // 0' <<<"$health")"; version="$(jq -r '.version // "unknown"' <<<"$health")"; collector="$(jq -r '.collector.status // "unknown"' <<<"$health")"; apns="$(jq -r '.apns' <<<"$health")"; database=true; fi
   if $JSON; then jq -n --argjson service "$service" --argjson database "$database" --argjson schema "$schema" --arg version "$version" --arg collector "$collector" --argjson apns "$apns" '{service:$service,database:$database,schemaVersion:$schema,version:$version,collector:$collector,apns:$apns,credentials:"redacted"}'
   else say "service: $service"; say "database: $database (schema $schema)"; say "version: $version"; say "collector: $collector"; say "apns: $apns"; say "credentials: redacted"; fi
   $service && $database
