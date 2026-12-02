@@ -4,7 +4,6 @@ umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_DIR="${USAGEWIDGET_DATA_DIR:-$HOME/Library/Application Support/UsageWidget}"
-ENV_FILE="$DATA_DIR/server.env"
 PLIST="$HOME/Library/LaunchAgents/systems.edmundlim.usagewidget.server.plist"
 CROSSUSAGE_SOURCE_URL="${CROSSUSAGE_URL:-}"
 
@@ -17,6 +16,8 @@ dns="$($tailscale status --json | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*
 public_url="https://$dns/usagewidget"
 
 mkdir -p "$DATA_DIR" "$HOME/Library/LaunchAgents"
+DATA_DIR="$(cd "$DATA_DIR" && pwd)"
+ENV_FILE="$DATA_DIR/server.env"
 if [[ ! -f $ENV_FILE ]]; then
   crossusage=""
   for candidate in "$(command -v crossusage-cli 2>/dev/null || true)"; do
@@ -48,15 +49,20 @@ elif ! grep -q '^USAGEWIDGET_PUBLIC_URL=' "$ENV_FILE"; then
   printf 'USAGEWIDGET_PUBLIC_URL=%q\n' "$public_url" >>"$ENV_FILE"
 fi
 
+xml_escape() { printf '%s' "$1" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+plist_root="$(xml_escape "$ROOT")"
+plist_data_dir="$(xml_escape "$DATA_DIR")"
+
 cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>systems.edmundlim.usagewidget.server</string>
-<key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/start-server.sh</string></array>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>$plist_root/start-server.sh</string></array>
+<key>EnvironmentVariables</key><dict><key>USAGEWIDGET_DATA_DIR</key><string>$plist_data_dir</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>$DATA_DIR/server.log</string>
-<key>StandardErrorPath</key><string>$DATA_DIR/server-error.log</string>
+<key>StandardOutPath</key><string>$plist_data_dir/server.log</string>
+<key>StandardErrorPath</key><string>$plist_data_dir/server-error.log</string>
 </dict></plist>
 EOF
 launchctl bootout "gui/$(id -u)/systems.edmundlim.usagewidget.server" >/dev/null 2>&1 || true
