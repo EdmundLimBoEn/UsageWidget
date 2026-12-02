@@ -316,13 +316,19 @@ install_release() {
   version="${REQUESTED_VERSION:-$(jq -r '.version' "$MANIFEST")}"; [[ $version != null && -n $version ]] || die "release version is missing"
   [[ -x $SCRIPT_DIR/bin/usagewidgetd && -x $SCRIPT_DIR/bin/usagewidget-collector ]] || die "run the installer from an extracted UsageWidget release bundle"
   if [[ -r $SCRIPT_DIR/CHECKSUMS.sha256 ]]; then (cd "$SCRIPT_DIR" && sha256sum -c CHECKSUMS.sha256 >/dev/null) || die "release bundle checksum verification failed"; fi
-  release_dir="$PREFIX/releases/$version"; install -d -m 0755 "$release_dir/bin" "$release_dir/deploy"
+  [[ -L $PREFIX/current ]] && previous_target="$(readlink -f "$PREFIX/current")"
+  release_dir="$PREFIX/releases/$version"
+  # Never overwrite an existing release: it may still be a rollback target.
+  if [[ -e $release_dir || -L $release_dir ]]; then
+    release_dir="$(mktemp -d "$release_dir.XXXXXX")"
+    chmod 0755 "$release_dir"
+  fi
+  install -d -m 0755 "$release_dir/bin" "$release_dir/deploy"
   install -m 0755 "$SCRIPT_DIR/bin/usagewidgetd" "$SCRIPT_DIR/bin/usagewidget-collector" "$release_dir/bin/"
   install -m 0755 "$SCRIPT_DIR/usagewidget" "$release_dir/bin/usagewidget"
   install -m 0644 "$SCRIPT_DIR/deploy/usagewidget.service" "$SCRIPT_DIR/deploy/usagewidget-collector.service" "$release_dir/deploy/"
   install -m 0755 "$SCRIPT_DIR/server-install.sh" "$release_dir/server-install.sh"
   install -m 0644 "$MANIFEST" "$release_dir/release-manifest.json"
-  [[ -L $PREFIX/current ]] && previous_target="$(readlink -f "$PREFIX/current")"
   [[ -n $previous_target ]] && ln -sfn "$previous_target" "$PREFIX/previous"
   if [[ -n $previous_target ]]; then
     db_path="$(read_systemd_env DB_PATH)" || die "cannot read database path from $ENV_FILE"

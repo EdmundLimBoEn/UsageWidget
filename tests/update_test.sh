@@ -44,14 +44,14 @@ systemctl() {
   elif [[ $1 == restart ]]; then
     [[ $* == 'restart usagewidget-collector usagewidget' ]]
     local version
-    version="$(basename "$(readlink -f "$PREFIX/current")")"
-    if [[ $version == 2.0.0 ]]; then
+    version="$("$PREFIX/current/bin/usagewidgetd")"
+    if grep -q "replacement binary" "$PREFIX/current/bin/usagewidgetd"; then
       if [[ $MODE != fresh ]]; then
         [[ $(grep -c '^stop usagewidget$' "$OPERATIONS") == 1 ]] || return 1
       fi
       database_fixture migrate || return 1
       case "$MODE" in
-        restart-failure) return 1 ;;
+        restart-failure|same-version-failure) return 1 ;;
         stale) printf '1.0.0' >"$RUNNING"; return 0 ;;
       esac
     else
@@ -103,7 +103,7 @@ for PATH_STYLE in plain double single relative; do
     single) printf "DB_PATH='%s'\n" "$DB_FILE" ;;
     relative) printf 'DB_PATH="custom database.db"\n' ;;
   esac >>"$ENV_FILE"
-for MODE in success stale missing-version unhealthy restart-failure fresh backup-failure backup-wal-failure backup-start-failure rollback-unhealthy; do
+for MODE in success stale missing-version unhealthy restart-failure fresh backup-failure backup-wal-failure backup-start-failure rollback-unhealthy same-version-success same-version-failure; do
   rm -rf -- "$BACKUP_DIR"
   mkdir -p "$BACKUP_DIR"
   rm -f -- "$DB_FILE" "$DB_FILE-wal" "$DB_FILE-shm" "$DB_FILE-journal"
@@ -112,7 +112,16 @@ for MODE in success stale missing-version unhealthy restart-failure fresh backup
   : >"$OPERATIONS"
   printf '1.0.0' >"$RUNNING"
   rm -f "$PREFIX/current" "$PREFIX/previous"
+  rm -rf -- "$PREFIX/releases"
+  mkdir -p "$PREFIX/releases/1.0.0/bin"
+  printf '#!/bin/sh\necho 1.0.0\n# original binary\n' >"$PREFIX/releases/1.0.0/bin/usagewidgetd"
+  chmod +x "$PREFIX/releases/1.0.0/bin/usagewidgetd"
   REQUESTED_VERSION=2.0.0
+  if [[ $MODE == same-version-* ]]; then
+    REQUESTED_VERSION=1.0.0
+  fi
+  printf '{"version":"%s"}\n' "$REQUESTED_VERSION" >"$MANIFEST"
+  printf '#!/bin/sh\necho %s\n# replacement binary\n' "$REQUESTED_VERSION" >"$SCRIPT_DIR/bin/usagewidgetd"
   if [[ $MODE == fresh ]]; then
     REQUESTED_VERSION="" # Fresh installs must check the manifest version too.
   else
@@ -124,6 +133,23 @@ for MODE in success stale missing-version unhealthy restart-failure fresh backup
   result=$?
   set -e
   case "$MODE" in
+    same-version-success)
+      [[ $result == 0 ]]
+      [[ $(readlink -f "$PREFIX/current") != "$PREFIX/releases/1.0.0" ]]
+      [[ $(readlink -f "$PREFIX/previous") == "$PREFIX/releases/1.0.0" ]]
+      grep -q 'original binary' "$PREFIX/previous/bin/usagewidgetd"
+      grep -q 'replacement binary' "$PREFIX/current/bin/usagewidgetd"
+      [[ $(cat "$RUNNING") == 1.0.0 ]]
+      database_fixture new
+      ;;
+    same-version-failure)
+      [[ $result != 0 ]]
+      [[ $(readlink -f "$PREFIX/current") == "$PREFIX/releases/1.0.0" ]]
+      grep -q 'original binary' "$PREFIX/current/bin/usagewidgetd"
+      [[ $(cat "$RUNNING") == 1.0.0 ]]
+      [[ $(grep -c '^restart usagewidget-collector usagewidget$' "$OPERATIONS") == 2 ]]
+      [[ $(tail -1 "$OPERATIONS") == 'health 1.0.0' ]]
+      ;;
     success|fresh)
       [[ $result == 0 ]]
       [[ $(readlink -f "$PREFIX/current") == "$PREFIX/releases/2.0.0" ]]
