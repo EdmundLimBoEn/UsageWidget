@@ -809,16 +809,22 @@ func (s *Store) SetCreditsState(providerID string, count int) error {
 }
 
 func setCreditsState(tx *sql.Tx, providerID string, count int) error {
-	prefix := "credits:" + providerID + ":"
-	_, err := tx.Exec(
-		`DELETE FROM events WHERE substr(event_key, 1, length(?)) = ?
-		 AND EXISTS (SELECT 1 FROM window_state WHERE window_id = ? AND credits_available > ?)`,
-		prefix, prefix, creditsWindowID(providerID), count,
-	)
-	if err != nil {
-		return fmt.Errorf("store: re-arm credit events: %w", err)
+	windowID := creditsWindowID(providerID)
+	var previous sql.NullInt64
+	err := tx.QueryRow("SELECT credits_available FROM window_state WHERE window_id = ?", windowID).Scan(&previous)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("store: get previous credits: %w", err)
 	}
-	return setWindowState(tx, WindowState{WindowID: creditsWindowID(providerID), CreditsAvailable: &count})
+	if previous.Valid && previous.Int64 > int64(count) {
+		prefix := "credits:" + providerID + ":"
+		if _, err := tx.Exec(
+			`DELETE FROM events WHERE substr(event_key, 1, length(?)) = ?`,
+			prefix, prefix,
+		); err != nil {
+			return fmt.Errorf("store: re-arm credit events: %w", err)
+		}
+	}
+	return setWindowState(tx, WindowState{WindowID: windowID, CreditsAvailable: &count})
 }
 
 func (s *Store) SetWindowState(ws WindowState) error {
