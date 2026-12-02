@@ -11,6 +11,11 @@ export default {
     },
     {
       type: "fetch",
+      pattern: "usagewidget.edmundlim.systems/install.ps1",
+      zone: "edmundlim.systems"
+    },
+    {
+      type: "fetch",
       pattern: "usagewidget.edmundlim.systems/",
       zone: "edmundlim.systems"
     }
