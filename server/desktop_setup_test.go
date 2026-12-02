@@ -85,6 +85,16 @@ func TestDesktopFreshSetupSource(t *testing.T) {
 					t.Skipf("%s is not installed", shell)
 				}
 				dir := t.TempDir()
+				if script == "install-macos.sh" {
+					dir = filepath.Join(dir, "A&B")
+					if err := os.MkdirAll(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					dir, err = filepath.EvalSymlinks(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
 				write := func(name, content string) string {
 					t.Helper()
 					path := filepath.Join(dir, name)
@@ -129,6 +139,12 @@ import sys
 if sys.argv[1] == "kickstart":
     with open(os.path.join(os.environ["HOME"], "Library/LaunchAgents/systems.edmundlim.usagewidget.server.plist"), "rb") as f:
         agent = plistlib.load(f)
+    root = os.environ["SETUP_TEST_DIR"]
+    data = os.environ["USAGEWIDGET_DATA_DIR"]
+    assert agent["ProgramArguments"] == ["/bin/bash", os.path.join(root, "start-server.sh")]
+    assert agent["EnvironmentVariables"]["USAGEWIDGET_DATA_DIR"] == data
+    assert agent["StandardOutPath"] == os.path.join(data, "server.log")
+    assert agent["StandardErrorPath"] == os.path.join(data, "server-error.log")
     env = os.environ.copy()
     env.pop("USAGEWIDGET_DATA_DIR", None)
     env.pop("CROSSUSAGE_URL", None)

@@ -49,7 +49,7 @@ elif ! grep -q '^USAGEWIDGET_PUBLIC_URL=' "$ENV_FILE"; then
   printf 'USAGEWIDGET_PUBLIC_URL=%q\n' "$public_url" >>"$ENV_FILE"
 fi
 
-xml_escape() { printf '%s' "$1" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 plist_root="$(xml_escape "$ROOT")"
 plist_data_dir="$(xml_escape "$DATA_DIR")"
 
