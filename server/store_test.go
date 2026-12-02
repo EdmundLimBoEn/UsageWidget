@@ -342,6 +342,26 @@ func TestStoreWindowStateRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCreditsNonDecreaseDoesNotAccessEventHistory(t *testing.T) {
+	store := openTestStore(t)
+	// Make event history unavailable so even a no-op DELETE would fail.
+	if _, err := store.db.Exec("ALTER TABLE events RENAME TO event_history"); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{2, 2, 3} {
+		if err := store.SetCreditsState("codex", count); err != nil {
+			t.Fatalf("set credits to %d: %v", count, err)
+		}
+		state, ok, err := store.GetWindowState(creditsWindowID("codex"))
+		if err != nil || !ok || state.CreditsAvailable == nil || *state.CreditsAvailable != count {
+			t.Fatalf("baseline not updated: %+v, %v, %v", state, ok, err)
+		}
+	}
+	if _, err := NewEventEngine(store).Process(creditsSnap("codex", 3, time.Now()), testSettings(), time.Now()); err != nil {
+		t.Fatalf("unchanged credit poll accessed event history: %v", err)
+	}
+}
+
 func TestCreditsRearmIsAtomicAndProviderScoped(t *testing.T) {
 	store := openTestStore(t)
 	if err := store.SetCreditsState("codex", 3); err != nil {
