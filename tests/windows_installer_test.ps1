@@ -4,7 +4,8 @@ $installer = Join-Path $PSScriptRoot "../server/deploy/install-windows.ps1"
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $previousLocalAppData = $env:LOCALAPPDATA
 $previousCrossUsageUrl = $env:CROSSUSAGE_URL
-$script:healthCalls = 0
+# The installer runs in its own script scope; mutate shared state in the mock.
+$healthState = @{ Calls = 0 }
 $script:output = @()
 
 try {
@@ -39,11 +40,11 @@ goto next
     function Start-ScheduledTask { param($TaskName) }
     function Invoke-RestMethod {
         param($Headers, $Uri)
-        $script:healthCalls++
+        $healthState.Calls++
         if ($Uri -ne "http://127.0.0.1:18377/v1/health" -or $Headers.Authorization -ne "Bearer fixture-token") {
             throw "Wrong health-check endpoint or authorization"
         }
-        if ($script:healthCalls -eq 2) { throw "Final health check reached" }
+        if ($healthState.Calls -eq 2) { throw "Final health check reached" }
         @{ service = "ok" }
     }
 
@@ -56,7 +57,7 @@ goto next
     if ($failure -ne "Tailscale Serve failed (exit code 23)") {
         throw "Installer did not stop with the expected Serve failure"
     }
-    if ($script:healthCalls -ne 0 -or ($script:output -match "UsageWidget is healthy")) {
+    if ($healthState.Calls -ne 0 -or ($script:output -match "UsageWidget is healthy")) {
         throw "Installer continued toward public pairing after Serve failed"
     }
     Write-Host "Windows installer Serve failure test passed"
@@ -71,8 +72,8 @@ goto next
     } catch {
         $failure = $_.Exception.Message
     }
-    if ($failure -ne "Final health check reached" -or $script:healthCalls -ne 2) {
-        throw "Installer did not check health twice on the configured port"
+    if ($failure -ne "Final health check reached" -or $healthState.Calls -ne 2) {
+        throw "Installer did not check health twice on the configured port (calls: $($healthState.Calls), failure: $failure)"
     }
     Write-Host "Windows installer configured health port test passed"
 } finally {
