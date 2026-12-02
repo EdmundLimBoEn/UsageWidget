@@ -18,7 +18,7 @@ load_server_env() {
     [[ $line == *=* ]] || continue
     key=${line%%=*}
     case "$key" in
-      USAGEWIDGET_TOKEN|USAGEWIDGET_URL|USAGEWIDGET_DEPLOY_HOST|USAGEWIDGET_REPO) ;;
+      USAGEWIDGET_TOKEN|USAGEWIDGET_URL|USAGEWIDGET_DEPLOY_HOST|USAGEWIDGET_REPO|LISTEN_ADDR) ;;
       *) continue ;;
     esac
     value=${line#*=}
@@ -40,8 +40,12 @@ load_config() {
     set +a
   elif [[ -r "$SERVER_ENV" ]]; then
     # On the server, talk directly to the local daemon and reuse its service env.
+    local LISTEN_ADDR=""
     load_server_env
     default_url="$DEFAULT_LOCAL_URL"
+    if [[ -n "$LISTEN_ADDR" ]]; then
+      default_url="http://127.0.0.1:${LISTEN_ADDR##*:}"
+    fi
   fi
   USAGEWIDGET_URL="${USAGEWIDGET_URL:-$default_url}"
   USAGEWIDGET_DEPLOY_HOST="${USAGEWIDGET_DEPLOY_HOST:-$DEFAULT_HOST}"
