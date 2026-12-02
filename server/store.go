@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS device_test_results (
 // nine digits before comparing, including legacy rows with no fractional part.
 const windowSampleTimeKey = "(substr(sampled_at,1,19) || '.' || substr(rtrim(substr(sampled_at,21),'Z') || '000000000',1,9))"
 const windowSampleTimeLayout = "2006-01-02T15:04:05.000000000"
+const pruneWindowSamplesSQL = `DELETE FROM window_samples WHERE ` + windowSampleTimeKey + ` < ?`
 
 const CurrentSchemaVersion = 3
 
@@ -161,7 +162,8 @@ func OpenStoreWithDeviceLimit(dbPath string, maxDevices int) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: begin migrations: %w", err)
 	}
-	if _, err := tx.Exec(schema); err != nil {
+	// Keep schema a standalone SQL literal for restore and update fixtures.
+	if _, err := tx.Exec(schema + `CREATE INDEX IF NOT EXISTS window_samples_expiry ON window_samples(` + windowSampleTimeKey + `);`); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, fmt.Errorf("store: apply schema: %w", err)
@@ -476,7 +478,7 @@ func (s *Store) SaveSnapshotWithForecasts(snap *Snapshot) error {
 			}
 		}
 		cutoff := snap.FetchedAt.Add(-7 * 24 * time.Hour).UTC().Format(windowSampleTimeLayout)
-		if _, err := tx.Exec(`DELETE FROM window_samples WHERE `+windowSampleTimeKey+` < ?`, cutoff); err != nil {
+		if _, err := tx.Exec(pruneWindowSamplesSQL, cutoff); err != nil {
 			return fmt.Errorf("store: prune window samples: %w", err)
 		}
 	}
