@@ -20,7 +20,10 @@ command -v openssl >/dev/null 2>&1 || die "openssl is required"
 mkdir -p "$DATA_DIR"
 
 if [[ ! -f "$ENV_FILE" ]]; then
-  crossusage="$(command -v crossusage-cli 2>/dev/null || true)"
+  crossusage="${CROSSUSAGE_BIN:-}"
+  if [[ -z $crossusage ]]; then
+    crossusage="$(command -v crossusage-cli 2>/dev/null || true)"
+  fi
   [[ -n "$crossusage" || -n $REQUESTED_CROSSUSAGE_URL ]] \
     || die "crossusage-cli was not found; install it, or set CROSSUSAGE_URL to http://127.0.0.1:6736/v1/limits"
   token="$(openssl rand -hex 32)"
