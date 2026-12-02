@@ -91,6 +91,42 @@ func TestEarlyThresholdCrossing(t *testing.T) {
 	}
 }
 
+func TestResetlessThresholdsRearmAfterDrop(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		low, high float64
+		eventType string
+	}{
+		{"early", 5, 15, "early_threshold"},
+		{"danger", 85, 95, "danger_threshold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.db")
+			now := time.Now().UTC()
+			for i, used := range []float64{tc.low, tc.high, tc.high, tc.low, tc.high, tc.high} {
+				store, err := OpenStore(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				events, err := NewEventEngine(store).Process(
+					oneWindowSnap("codex", "Codex", "primary", "Primary", used, nil, now),
+					testSettings(), now)
+				store.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i == 1 || i == 4 {
+					if len(events) != 1 || events[0].Type != tc.eventType {
+						t.Fatalf("poll %d: expected %s, got %+v", i, tc.eventType, events)
+					}
+				} else if len(events) != 0 {
+					t.Fatalf("poll %d: expected no events, got %+v", i, events)
+				}
+			}
+		})
+	}
+}
+
 func TestEarlyThresholdDropIsNoop(t *testing.T) {
 	s := openTestStore(t)
 	e := NewEventEngine(s)

@@ -1015,3 +1015,14 @@ func (s *Store) expireWindowAlerts(w Window, rule AlertRule) error {
 		w.UsedPercent, rule.EarlyThresholdPct, w.RemainingPercent, rule.DangerThresholdPct)
 	return err
 }
+
+// Resetless windows have no new reset epoch to re-arm threshold claims.
+// Clear only recovered thresholds, in the same transaction as the baseline.
+func (s *Store) rearmResetlessThresholds(w Window, rule AlertRule) error {
+	_, err := s.eventDB().Exec(`DELETE FROM events
+		WHERE (event_key = ? AND ? < ?)
+			OR (event_key = ? AND ? > ?)`,
+		eventKey("early", w.ID, nil), w.UsedPercent, rule.EarlyThresholdPct,
+		eventKey("danger", w.ID, nil), w.RemainingPercent, rule.DangerThresholdPct)
+	return err
+}
