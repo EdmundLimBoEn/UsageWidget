@@ -92,6 +92,7 @@ for case_name in cli health doctor rotate rollback macos redeploy; do
         bash "$TEST_DIR/health.sh" >"$TEST_DIR/result"
         [[ $(wc -l <"$ARGV_TEST_CALLS") -eq 2 ]] ;;
       redeploy)
+        printf 'LISTEN_ADDR=127.0.0.1:18377\n' >>"$ENV_FILE"
         # Execute the actual SSH verification block locally with fake I/O only.
         ssh() {
           check_argv "$@" || return 1
@@ -101,6 +102,7 @@ for case_name in cli health doctor rotate rollback macos redeploy; do
         usagewidget() { [[ $1 == health ]]; }
         curl() {
           # Redirect the remote response file into our temporary directory.
+          [[ " ${*} " == *" http://127.0.0.1:18377/v1/poll "* ]] || return 1
           local args=() arg
           for arg in "$@"; do
             [[ $arg != /tmp/uw-poll.json ]] || arg="$TEST_DIR/poll.json"

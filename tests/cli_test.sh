@@ -45,6 +45,9 @@ EOF
   PATH="$TEST_DIR/bin:$PATH" "$ROOT/cli/usagewidget" qr > /dev/null 2>"$TEST_DIR/warning"
   [[ ! -e "$PWNED" ]]
   [[ $(<"$CAPTURE") == "usagewidget://configure?v=1&server=http%3A%2F%2F127.0.0.1%3A8377&token=$TOKEN" ]]
+  printf 'LISTEN_ADDR=%s127.0.0.1:18377%s\n' "$quote" "$quote" >>"$SERVER_CONFIG"
+  "$ROOT/cli/usagewidget" env show >"$TEST_DIR/show"
+  grep -Fxq 'url:     http://127.0.0.1:18377' "$TEST_DIR/show"
   # An allowed URL overrides the loopback default; also exercise EOF without newline.
   printf 'USAGEWIDGET_URL=%shttps://custom.example/%s' "$quote" "$quote" >>"$SERVER_CONFIG"
   "$ROOT/cli/usagewidget" env show >"$TEST_DIR/show"

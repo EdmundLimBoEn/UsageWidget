@@ -79,8 +79,9 @@ echo "Verifying..."
 ssh -o BatchMode=yes "$HOST" '
   set -e
   set -a; source /etc/usagewidget/env; set +a
+  listen_addr="${LISTEN_ADDR:-127.0.0.1:8377}"
   code=$(curl -sS -o /tmp/uw-poll.json -w "%{http_code}" -X POST \
-    -H @- http://127.0.0.1:8377/v1/poll <<<"Authorization: Bearer $USAGEWIDGET_TOKEN")
+    -H @- "http://127.0.0.1:${listen_addr##*:}/v1/poll" <<<"Authorization: Bearer $USAGEWIDGET_TOKEN")
   echo "poll HTTP $code: $(cat /tmp/uw-poll.json)"
   [[ "$code" == 200 ]]
   usagewidget health
