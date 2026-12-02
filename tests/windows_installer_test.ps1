@@ -57,3 +57,6 @@ exit /b 99
     $env:CROSSUSAGE_URL = $previousCrossUsageUrl
     Remove-Item -LiteralPath $temp -Recurse -Force
 }
+
+# The expected native failure must not become the test runner exit code.
+exit 0
