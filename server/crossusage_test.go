@@ -55,6 +55,38 @@ func TestCrossUsageCommandClientFetch(t *testing.T) {
 	}
 }
 
+func TestCrossUsageCommandOverridePreservesArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix, want string
+	}{
+		{"executable only", "", "0\n"},
+		{"explicit arguments", " probe cursor", "2\nprobe\ncursor\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argsFile := filepath.Join(t.TempDir(), "args")
+			t.Setenv("CROSSUSAGE_TEST_ARGS_FILE", argsFile)
+			binary := collectorScript(t, `printf '%s\n' "$#" > "$CROSSUSAGE_TEST_ARGS_FILE"
+for arg in "$@"; do printf '%s\n' "$arg" >> "$CROSSUSAGE_TEST_ARGS_FILE"; done
+printf '%s' '{"schema":"crossusage.limits.v1","providers":{},"errors":[]}'`)
+			client := NewUsageSourceFromConfig(Config{CrossUsageCmd: binary + tc.suffix})
+			body, err := client.Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if !looksLikeLimitsV1(body) {
+				t.Fatal("expected limits response")
+			}
+			args, err := os.ReadFile(argsFile)
+			if err != nil {
+				t.Fatal("fixture did not record arguments")
+			}
+			if string(args) != tc.want {
+				t.Fatalf("recorded arguments = %q, want %q", args, tc.want)
+			}
+		})
+	}
+}
+
 func TestCrossUsageCommandClientFetchError(t *testing.T) {
 	c := NewCrossUsageCommandClient("false")
 	if _, err := c.Fetch(context.Background()); err == nil {

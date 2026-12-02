@@ -60,7 +60,7 @@ func NewCrossUsageCollectorClient(socketPath string) *CrossUsageClient {
 func (c *CrossUsageClient) SourceName() string { return c.Source }
 
 func (c *CrossUsageClient) Fetch(ctx context.Context) ([]byte, error) {
-	if len(c.Cmd) == 1 {
+	if c.Source == "crossusage-cli" && len(c.Cmd) == 1 {
 		body, err := CollectCrossUsageLimits(ctx, c.Cmd[0])
 		if err != nil {
 			return nil, c.failure("command failed", "", err)
