@@ -54,6 +54,9 @@ jobs:
           go build -o usagewidgetd.exe ./cmd/usagewidgetd
           go build -o usagewidget-qr.exe ./cmd/usagewidget-qr
         working-directory: server
+      - name: Test Windows installer Serve failure
+        shell: pwsh
+        run: ./tests/windows_installer_test.ps1
       - name: Run Windows API and collection smoke test
         shell: pwsh
         working-directory: server

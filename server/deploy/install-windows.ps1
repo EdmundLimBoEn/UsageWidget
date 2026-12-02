@@ -46,6 +46,7 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 Register-ScheduledTask -TaskName "UsageWidget Server" -Action $action -Trigger $trigger -Force | Out-Null
 Start-ScheduledTask -TaskName "UsageWidget Server"
 & $tailscale serve --bg --https=443 --set-path=/usagewidget http://127.0.0.1:8377 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Tailscale Serve failed (exit code $LASTEXITCODE)" }
 $headers = @{ Authorization = "Bearer $($config.USAGEWIDGET_TOKEN)" }
 for ($attempt=0; $attempt -lt 30; $attempt++) {
     try { Invoke-RestMethod -Headers $headers -Uri "http://127.0.0.1:8377/v1/health" | Out-Null; break } catch { Start-Sleep -Seconds 1 }
