@@ -141,7 +141,7 @@ read_systemd_env() {
 
 listen_port() {
   local addr port
-  addr="$(read_systemd_env LISTEN_ADDR || true)"
+  addr="${1-$(read_systemd_env LISTEN_ADDR || true)}"
   addr="${addr:-127.0.0.1:8377}"
   port="${addr##*:}"
   [[ $addr == *:* && $port =~ ^[0-9]{1,5}$ ]] && (( 10#$port > 0 && 10#$port <= 65535 )) || return 1
@@ -149,8 +149,13 @@ listen_port() {
 }
 
 local_url() {
-  local port; port="$(listen_port)" || return 1
-  printf 'http://127.0.0.1:%s' "$port"
+  local addr host port
+  addr="$(read_systemd_env LISTEN_ADDR || true)"
+  addr="${addr:-127.0.0.1:8377}"
+  port="$(listen_port "$addr")" || return 1
+  host="${addr%:*}"
+  case "$host" in ''|0.0.0.0) host=127.0.0.1 ;; '[::]') host='[::1]' ;; esac
+  printf 'http://%s:%s' "$host" "$port"
 }
 
 health_ok() {

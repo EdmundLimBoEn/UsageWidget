@@ -72,7 +72,7 @@ for pass in fresh existing repeated; do
   fi
 done
 
-# The Serve target and health URL follow the persisted port, including quoted
+# The Serve target and health URL follow the persisted address, including quoted
 # systemd configuration. Missing LISTEN_ADDR preserves the daemon default.
 [[ $(local_url) == http://127.0.0.1:8377 ]]
 printf 'LISTEN_ADDR="127.0.0.1:18377"\n' >>"$ENV_FILE"
@@ -80,6 +80,16 @@ printf 'LISTEN_ADDR="127.0.0.1:18377"\n' >>"$ENV_FILE"
 tailscale() { [[ ${*: -1} == http://127.0.0.1:18377 ]]; }
 PUBLIC_URL=https://example.ts.net/usagewidget
 configure_serve
+printf 'LISTEN_ADDR="[::1]:18377"\n' >>"$ENV_FILE"
+[[ $(local_url) == 'http://[::1]:18377' ]]
+tailscale() { [[ ${*: -1} == 'http://[::1]:18377' ]]; }
+configure_serve
+curl() {
+  [[ ${*: -1} == 'http://[::1]:18377/v1/health' ]] || return 1
+  printf '{"service":"ok","database":true,"version":"2.0.0"}' >"$5"
+  printf 200
+}
+health_ok 2.0.0
 
 # Exercise the download handoff with a real archive and a harmless installer.
 RELEASE_DIR="$TEST_DIR/release"
