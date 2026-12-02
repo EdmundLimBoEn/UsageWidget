@@ -441,7 +441,11 @@ do_backup() {
   db_path="$(read_systemd_env DB_PATH)"
   db_path="${db_path:-$DATA_DIR/usagewidget.db}"
   [[ $db_path == /* ]] || db_path="$DATA_DIR/$db_path"
-  sqlite3 "$db_path" ".backup '$work/usagewidget.db'"; install -m 0600 "$ENV_FILE" "$work/env"
+  if ! sqlite3 -readonly "$db_path" ".backup '$work/usagewidget.db'"; then
+    rm -rf -- "$work"
+    die "database backup failed"
+  fi
+  install -m 0600 "$ENV_FILE" "$work/env"
   if $INCLUDE_APNS; then local key; key="$(read_env APNS_KEY_PATH || true)"; [[ -n $key && -r $key ]] && install -m 0600 "$key" "$work/apns-key.p8"; fi
   tar -czf "$archive" -C "$work" .; rm -rf -- "$work"; say "$archive"
 }

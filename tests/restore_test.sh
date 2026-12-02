@@ -205,6 +205,19 @@ for _ in fresh existing; do
   chmod 0777 "$BACKUP_DIR"
 done
 
+# A missing configured source must not create a database or an archive.
+missing_db="$DATA_DIR/missing database.db"
+printf 'DB_PATH="%s"\n' "$missing_db" >"$ENV_FILE"
+BACKUP_DIR="$TEST_DIR/missing-backups"
+if (do_backup) >"$TEST_DIR/output" 2>"$TEST_DIR/error"; then
+  echo 'backup unexpectedly succeeded for a missing database' >&2
+  exit 1
+fi
+[[ ! -e $missing_db ]]
+[[ -z $(find "$BACKUP_DIR" -mindepth 1 -print -quit) ]]
+[[ ! -s $TEST_DIR/output ]]
+BACKUP_DIR="$TEST_DIR/backups"
+
 # Exercise database selection with distinct contents at the default and custom paths.
 for path_style in plain double single relative escaped unset empty; do
   configured_db="$TEST_DIR/custom database.db"
