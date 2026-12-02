@@ -163,6 +163,32 @@ for MODE in install-failure start-failure health-failure success; do
 done
 MODE=success
 
+# Restoring a different listener must reconcile the managed Serve route.
+(
+  printf 'LISTEN_ADDR=127.0.0.1:19001\nUSAGEWIDGET_PUBLIC_URL=https://example.ts.net/usagewidget\n' >"$TEST_DIR/archive/env"
+  RESTORE_FILE="$TEST_DIR/serve.tar.gz"
+  tar -czf "$RESTORE_FILE" -C "$TEST_DIR/archive" usagewidget.db env
+  tailscale() {
+    [[ $* == 'serve --bg --yes --https=443 --set-path=/usagewidget '* ]] || return 1
+    printf '%s' "${*: -1}" >"$TEST_DIR/serve-target"
+    [[ $MODE != serve-failure || ${*: -1} != http://127.0.0.1:19001 ]]
+  }
+  for MODE in success serve-failure; do
+    live_database
+    printf 'LISTEN_ADDR=127.0.0.1:19002\nUSAGEWIDGET_PUBLIC_URL=https://example.ts.net/usagewidget\n' >"$ENV_FILE"
+    printf 'http://127.0.0.1:19002' >"$TEST_DIR/serve-target"
+    restore_result
+    if [[ $MODE == success ]]; then
+      [[ $result == 0 && $(cat "$TEST_DIR/serve-target") == http://127.0.0.1:19001 ]]
+    else
+      [[ $result != 0 && $(cat "$TEST_DIR/serve-target") == http://127.0.0.1:19002 ]]
+      [[ $(rows "$DATA_DIR/usagewidget.db") == original ]]
+      ! grep -Fq 'Restore complete' "$TEST_DIR/output"
+    fi
+  done
+)
+printf 'environment fixture\n' >"$TEST_DIR/archive/env"
+
 assert_rejected() {
   : >"$OPERATIONS"
   if (do_restore) >"$TEST_DIR/output" 2>&1; then

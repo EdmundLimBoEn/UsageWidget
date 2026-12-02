@@ -599,7 +599,14 @@ do_restore() (
       install -m "${modes[i]}" -o "${owners[i]}" -g usagewidget "${sources[i]}" "$path" || { restore_failed=true; break; }
     fi
   done
+  local serve_failed=false
   if $restore_failed || ! systemctl start usagewidget || ! wait_for_health 30; then
+    restore_failed=true
+  elif ! (PUBLIC_URL="$(read_systemd_env USAGEWIDGET_PUBLIC_URL)" && configure_serve); then
+    restore_failed=true
+    serve_failed=true
+  fi
+  if $restore_failed; then
     systemctl stop usagewidget || die "cannot stop failed restore; backup retained at $rollback"
     for i in "${!destinations[@]}"; do
       path=${destinations[i]}
@@ -610,6 +617,11 @@ do_restore() (
     done
     systemctl start usagewidget || die "cannot restart original daemon; backup retained at $rollback"
     wait_for_health 30 || die "original daemon failed health check; backup retained at $rollback"
+    if $serve_failed; then
+      (PUBLIC_URL="$(read_systemd_env USAGEWIDGET_PUBLIC_URL)" && configure_serve) || die "cannot restore original Serve route; backup retained at $rollback"
+      retain_rollback=false
+      die "restored server failed to configure Serve route"
+    fi
     retain_rollback=false
     die "restored server failed health check"
   fi
