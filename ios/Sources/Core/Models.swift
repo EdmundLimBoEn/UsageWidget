@@ -378,7 +378,7 @@ public struct QRConfiguration: Equatable, Sendable {
               items.filter({ $0.name == "v" }).count == 1,
               items.first(where: { $0.name == "v" })?.value == "1" else { throw QRConfigurationError.invalidVersion }
         guard let server = items.first(where: { $0.name == "server" })?.value,
-              let url = URL(string: server), url.scheme == "https", url.host != nil else { throw QRConfigurationError.insecureServer }
+              let url = URL(string: server), APIClient.isSecureServerURL(url) else { throw QRConfigurationError.insecureServer }
         guard let token = items.first(where: { $0.name == "token" })?.value,
               token.count >= 32, token == token.trimmingCharacters(in: .whitespacesAndNewlines) else { throw QRConfigurationError.invalidToken }
         return QRConfiguration(serverURL: server, token: token)

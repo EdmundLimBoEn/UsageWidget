@@ -242,6 +242,53 @@ final class APIClientRequestTests: XCTestCase {
         XCTAssertEqual(req.url?.absoluteString, "https://edserve.example.ts.net/usagewidget/v1/snapshot")
     }
 
+    func testManualAndRestoredCredentialsRequireHTTPSWithHost() throws {
+        for address in ["http://server.example/usagewidget", "https:///usagewidget", "server.example", "ftp://server.example"] {
+            let credentials = ConnectionCredentials(serverURL: address, token: "test-sentinel")
+            XCTAssertThrowsError(try APIClient.make(credentials: credentials)) {
+                XCTAssertEqual($0 as? APIError, .invalidBaseURL)
+            }
+        }
+        let credentials = ConnectionCredentials(serverURL: " https://server.example/usagewidget/ ", token: "test-sentinel")
+        let client = try APIClient.make(credentials: credentials)
+        let request = try client.makeRequest(path: "/v1/health", method: "GET")
+        XCTAssertEqual(request.url?.absoluteString, "https://server.example/usagewidget/v1/health")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-sentinel")
+    }
+
+    func testRequestRejectsInvalidDirectOrMutatedBaseURL() throws {
+        for address in ["http://server.example", "https:///usagewidget", "relative/path"] {
+            let url = try XCTUnwrap(URL(string: address))
+            var client = APIClient(baseURL: url, token: "test-sentinel")
+            XCTAssertThrowsError(try client.makeRequest(path: "/v1/snapshot", method: "GET")) {
+                XCTAssertEqual($0 as? APIError, .invalidBaseURL)
+            }
+            client = APIClient(baseURL: URL(string: "https://server.example")!, token: "test-sentinel")
+            client.baseURL = url
+            XCTAssertThrowsError(try client.makeRequest(path: "/v1/poll", method: "POST")) {
+                XCTAssertEqual($0 as? APIError, .invalidBaseURL)
+            }
+        }
+    }
+
+    func testRedirectRejectsNonHTTPSAndHostlessDestinations() async throws {
+        let source = URL(string: "https://server.example/usagewidget")!
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: source)
+        defer { task.cancel() }
+        let response = try XCTUnwrap(HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: nil))
+        let delegate = SecureRedirectDelegate()
+        for address in ["http://server.example/usagewidget", "https:///usagewidget"] {
+            let request = URLRequest(url: try XCTUnwrap(URL(string: address)))
+            let redirected = await delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request)
+            XCTAssertNil(redirected)
+        }
+        let request = URLRequest(url: URL(string: "https://server.example/usagewidget/v1/health")!)
+        let redirected = await delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request)
+        XCTAssertEqual(redirected, request)
+    }
+
     func testNormalizedBaseURLStripsTrailingSlash() {
         let url = APIClient.normalizedBaseURL("https://host.example/usagewidget/")
         XCTAssertEqual(url?.absoluteString, "https://host.example/usagewidget")
@@ -776,6 +823,23 @@ private final class ConnectionTestProtocol: URLProtocol {
 
 @MainActor
 final class AppModelConnectionCacheTests: XCTestCase {
+    func testManualSaveAndRestoredConnectionRejectHTTP() async throws {
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let credentials = ConnectionCredentials(serverURL: "http://server.example/usagewidget", token: "test-sentinel")
+        let keychain = InMemoryCredentialStore(credentials)
+        let model = AppModel(keychain: keychain, store: .temporary(), session: session)
+        XCTAssertThrowsError(try model.client()) {
+            XCTAssertEqual($0 as? APIError, .invalidBaseURL)
+        }
+        do {
+            try await model.saveConnection(url: credentials.serverURL, token: credentials.token)
+            XCTFail("Expected invalidBaseURL")
+        } catch {
+            XCTAssertEqual(error as? APIError, .invalidBaseURL)
+        }
+    }
+
     func testSwitchWithFailedRefreshDoesNotDisplayPreviousCache() async throws {
         let session = makeSession()
         defer { session.invalidateAndCancel() }
