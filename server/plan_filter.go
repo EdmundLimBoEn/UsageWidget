@@ -77,7 +77,7 @@ func keepPlanProvider(p Provider) bool {
 	if !inProviderCatalog(p.ID) {
 		return false
 	}
-	return len(p.Windows) > 0 || p.Error != "" || p.Stale
+	return len(p.Windows) > 0 || p.Credits != nil || p.Error != "" || p.Stale
 }
 
 func isAPINoiseWindow(providerID, key, title string) bool {
