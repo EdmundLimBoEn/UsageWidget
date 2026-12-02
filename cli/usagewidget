@@ -224,7 +224,7 @@ cmd_logs() {
 cmd_status() {
   load_config
   require_host
-  ssh -o BatchMode=yes "${USAGEWIDGET_DEPLOY_HOST}" "systemctl status usagewidget --no-pager | head -30"
+  ssh -o BatchMode=yes "${USAGEWIDGET_DEPLOY_HOST}" "bash -o pipefail -c 'systemctl status usagewidget --no-pager | sed -n 1,30p'"
 }
 
 cmd_ssh() {
