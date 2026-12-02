@@ -521,3 +521,42 @@ func TestCapWindowSamplesFractionalSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceTestResultInvalidationOnTokenUpdate(t *testing.T) {
+	alert, widget, replacement, empty := "alert", "widget", "replacement", ""
+	for _, tc := range []struct {
+		name          string
+		alert, widget *string
+		wantStored    bool
+	}{
+		{"unchanged", &alert, &widget, true},
+		{"omitted", nil, nil, true},
+		{"alert replacement", &replacement, nil, false},
+		{"widget replacement", nil, &replacement, false},
+		{"explicit clear", &empty, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			if err := s.UpsertDevice("phone", alert, widget); err != nil {
+				t.Fatal(err)
+			}
+			device, found, err := s.GetDevice("phone")
+			if err != nil || !found {
+				t.Fatalf("get device: found=%v err=%v", found, err)
+			}
+			if err := s.SaveDeviceTestResult(device, DeviceTestResult{
+				AttemptedAt: time.Now(), AlertAttempted: true, AlertAccepted: true,
+				WidgetAttempted: true, WidgetAccepted: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.upsertDevice("phone", tc.alert, tc.widget); err != nil {
+				t.Fatal(err)
+			}
+			_, found, err = s.LatestDeviceTestResult("phone")
+			if err != nil || found != tc.wantStored {
+				t.Fatalf("stored=%v want=%v err=%v", found, tc.wantStored, err)
+			}
+		})
+	}
+}
