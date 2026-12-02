@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -410,6 +411,69 @@ func TestPruneWindowSamplesNanosecondCutoff(t *testing.T) {
 			if count != tc.want {
 				t.Errorf("cutoff %s, sample %s: count=%d, want %d", cutoff.Format(time.RFC3339Nano), tc.at.Format(time.RFC3339Nano), count, tc.want)
 			}
+		}
+	}
+}
+
+func TestPruneWindowSamplesIndexedRange(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-7 * 24 * time.Hour)
+	path := filepath.Join(t.TempDir(), "samples.db")
+	store, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	insert := func(at time.Time) {
+		t.Helper()
+		if _, err := tx.Exec("INSERT INTO window_samples(provider_id, window_id, reset_epoch, sampled_at, used_percent) VALUES(?,?,?,?,?)",
+			"codex", "codex.weekly", "epoch", at.Format(time.RFC3339Nano), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 500; i++ {
+		insert(now.Add(-time.Duration(i) * time.Minute))
+	}
+	insert(cutoff.Add(-time.Nanosecond))
+	insert(cutoff)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a database created before the pruning index existed.
+	if _, err := store.db.Exec("DROP INDEX IF EXISTS window_samples_expiry"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for i := 0; i < 2; i++ {
+		var id, parent, unused int
+		var plan string
+		if err := store.db.QueryRow("EXPLAIN QUERY PLAN "+pruneWindowSamplesSQL, cutoff.Format(windowSampleTimeLayout)).Scan(&id, &parent, &unused, &plan); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(plan, "SEARCH window_samples USING INDEX window_samples_expiry (<expr><?)") {
+			t.Fatalf("expected indexed range search, got %s", plan)
+		}
+		if err := store.SaveSnapshotWithForecasts(&Snapshot{FetchedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := store.db.QueryRow("SELECT COUNT(*) FROM window_samples").Scan(&count); err != nil || count != 501 {
+			t.Fatalf("retained %d samples, want 501, err=%v", count, err)
+		}
+		var oldest string
+		if err := store.db.QueryRow("SELECT sampled_at FROM window_samples ORDER BY " + windowSampleTimeKey + " LIMIT 1").Scan(&oldest); err != nil || oldest != cutoff.Format(time.RFC3339Nano) {
+			t.Fatalf("oldest retained sample=%q, want %s, err=%v", oldest, cutoff.Format(time.RFC3339Nano), err)
 		}
 	}
 }

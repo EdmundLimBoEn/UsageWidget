@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS window_samples (
 );
 CREATE INDEX IF NOT EXISTS window_samples_lookup
 	ON window_samples(window_id, reset_epoch, sampled_at);
+CREATE INDEX IF NOT EXISTS window_samples_expiry
+	ON window_samples(` + windowSampleTimeKey + `);
 CREATE TABLE IF NOT EXISTS alert_rules (
 	provider_id TEXT NOT NULL,
 	window_id TEXT NOT NULL DEFAULT '',
@@ -102,6 +104,7 @@ CREATE TABLE IF NOT EXISTS device_test_results (
 // nine digits before comparing, including legacy rows with no fractional part.
 const windowSampleTimeKey = "(substr(sampled_at,1,19) || '.' || substr(rtrim(substr(sampled_at,21),'Z') || '000000000',1,9))"
 const windowSampleTimeLayout = "2006-01-02T15:04:05.000000000"
+const pruneWindowSamplesSQL = `DELETE FROM window_samples WHERE ` + windowSampleTimeKey + ` < ?`
 
 const CurrentSchemaVersion = 3
 
@@ -476,7 +479,7 @@ func (s *Store) SaveSnapshotWithForecasts(snap *Snapshot) error {
 			}
 		}
 		cutoff := snap.FetchedAt.Add(-7 * 24 * time.Hour).UTC().Format(windowSampleTimeLayout)
-		if _, err := tx.Exec(`DELETE FROM window_samples WHERE `+windowSampleTimeKey+` < ?`, cutoff); err != nil {
+		if _, err := tx.Exec(pruneWindowSamplesSQL, cutoff); err != nil {
 			return fmt.Errorf("store: prune window samples: %w", err)
 		}
 	}
