@@ -38,10 +38,11 @@ goto next
     function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) @{} }
     function Register-ScheduledTask { param($TaskName, $Action, $Trigger, [switch]$Force) }
     function Start-ScheduledTask { param($TaskName) }
+    $expectedHealthUrl = "http://127.0.0.1:18377/v1/health"
     function Invoke-RestMethod {
         param($Headers, $Uri)
         $healthState.Calls++
-        if ($Uri -ne "http://127.0.0.1:18377/v1/health" -or $Headers.Authorization -ne "Bearer fixture-token") {
+        if ($Uri -ne $expectedHealthUrl -or $Headers.Authorization -ne "Bearer fixture-token") {
             throw "Wrong health-check endpoint or authorization"
         }
         if ($healthState.Calls -eq 2) { throw "Final health check reached" }
@@ -76,6 +77,21 @@ goto next
         throw "Installer did not check health twice on the configured port (calls: $($healthState.Calls), failure: $failure)"
     }
     Write-Host "Windows installer configured health port test passed"
+
+    '{"LISTEN_ADDR":"[::1]:18377","USAGEWIDGET_TOKEN":"fixture-token"}' | Set-Content (Join-Path $dataDirectory "server.json")
+    (Get-Content -LiteralPath $stub -Raw).Replace("http://127.0.0.1:18377", "http://[::1]:18377") | Set-Content -LiteralPath $stub -Encoding ascii
+    $expectedHealthUrl = "http://[::1]:18377/v1/health"
+    $healthState.Calls = 0
+    $failure = $null
+    try {
+        & $installer 6>&1 | ForEach-Object { $script:output += "$_" }
+    } catch {
+        $failure = $_.Exception.Message
+    }
+    if ($failure -ne "Final health check reached" -or $healthState.Calls -ne 2) {
+        throw "Installer did not check health twice on IPv6 loopback (calls: $($healthState.Calls), failure: $failure)"
+    }
+    Write-Host "Windows installer IPv6 health target test passed"
 } finally {
     $env:LOCALAPPDATA = $previousLocalAppData
     $env:CROSSUSAGE_URL = $previousCrossUsageUrl

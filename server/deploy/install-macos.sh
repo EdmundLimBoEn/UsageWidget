@@ -72,7 +72,9 @@ source "$ENV_FILE"
 listen_addr="${LISTEN_ADDR:-127.0.0.1:8377}"
 port="${listen_addr##*:}"
 [[ $listen_addr == *:* && $port =~ ^[0-9]{1,5}$ ]] && (( 10#$port > 0 && 10#$port <= 65535 )) || die "invalid LISTEN_ADDR port"
-local_url="http://127.0.0.1:$((10#$port))"
+host="${listen_addr%:*}"
+case "$host" in ''|0.0.0.0) host=127.0.0.1 ;; '[::]') host='[::1]' ;; esac
+local_url="http://${host}:$((10#$port))"
 $tailscale serve --bg --https=443 --set-path=/usagewidget "$local_url" >/dev/null
 for _ in {1..30}; do
   curl -fsS -H @- "$local_url/v1/health" <<<"Authorization: Bearer $USAGEWIDGET_TOKEN" >/dev/null 2>&1 && break

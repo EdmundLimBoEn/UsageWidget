@@ -59,7 +59,7 @@ print_qr() { :; }
 wait_for_health() { [[ $case_name != rollback ]]; }
 
 failed=false
-for case_name in cli health doctor rotate rollback macos redeploy; do
+for case_name in cli health doctor rotate rollback macos macos-ipv6 redeploy; do
   set +e
   (
     set -e
@@ -90,10 +90,14 @@ for case_name in cli health doctor rotate rollback macos redeploy; do
         grep -q 'token rotation failed and was rolled back' "$TEST_DIR/result"
         [[ $(read_env USAGEWIDGET_TOKEN) == "$ARGV_TEST_OLD" ]]
         [[ $(wc -l <"$ARGV_TEST_CALLS") -eq 2 ]] ;;
-      macos)
+      macos|macos-ipv6)
         # Exercise the actual health-check section without installing services.
         sleep() { :; }
-        tailscale() { [[ ${*: -1} == http://127.0.0.1:18377 ]] || exit 1; }
+        if [[ $case_name == macos-ipv6 ]]; then
+          printf 'LISTEN_ADDR="[::1]:18377"\n' >>"$ENV_FILE"
+          export ARGV_TEST_HEALTH_URL='http://[::1]:18377/v1/health'
+        fi
+        tailscale() { [[ ${*: -1} == "${ARGV_TEST_HEALTH_URL%/v1/health}" ]] || exit 1; }
         export tailscale=tailscale
         export -f sleep tailscale
         sed -n '/^source "\$ENV_FILE"/,$p' "$ROOT/server/deploy/install-macos.sh" |

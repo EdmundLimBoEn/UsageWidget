@@ -46,7 +46,10 @@ if ([string]::IsNullOrEmpty($listenAddress)) { $listenAddress = "127.0.0.1:8377"
 if ($listenAddress -notmatch ':([0-9]{1,5})$') { throw "Invalid LISTEN_ADDR port" }
 $port = [int]$Matches[1]
 if ($port -lt 1 -or $port -gt 65535) { throw "Invalid LISTEN_ADDR port" }
-$localUrl = "http://127.0.0.1:$port"
+$listenHost = $listenAddress.Substring(0, $listenAddress.LastIndexOf(':'))
+if ($listenHost -eq "" -or $listenHost -eq "0.0.0.0") { $listenHost = "127.0.0.1" }
+if ($listenHost -eq "[::]") { $listenHost = "[::1]" }
+$localUrl = "http://${listenHost}:$port"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 Register-ScheduledTask -TaskName "UsageWidget Server" -Action $action -Trigger $trigger -Force | Out-Null
