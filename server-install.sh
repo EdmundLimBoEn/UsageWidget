@@ -443,7 +443,7 @@ do_doctor() {
 }
 
 do_backup() {
-  need sqlite3; install -d -m 0700 -o root -g root "$BACKUP_DIR"; local stamp work archive db_path; stamp="$(date -u +%Y%m%dT%H%M%SZ)"; work="$(mktemp -d)"; archive="$BACKUP_DIR/usagewidget-$stamp.tar.gz"
+  need sqlite3; install -d -m 0700 -o root -g root "$BACKUP_DIR"; local stamp work archive db_path pending sequence=0; stamp="$(date -u +%Y%m%dT%H%M%SZ)"; work="$(mktemp -d)"; archive="$BACKUP_DIR/usagewidget-$stamp.tar.gz"
   db_path="$(read_systemd_env DB_PATH)"
   db_path="${db_path:-$DATA_DIR/usagewidget.db}"
   [[ $db_path == /* ]] || db_path="$DATA_DIR/$db_path"
@@ -453,7 +453,23 @@ do_backup() {
   fi
   install -m 0600 "$ENV_FILE" "$work/env"
   if $INCLUDE_APNS; then local key; key="$(read_env APNS_KEY_PATH || true)"; [[ -n $key && -r $key ]] && install -m 0600 "$key" "$work/apns-key.p8"; fi
-  tar -czf "$archive" -C "$work" .; rm -rf -- "$work"; say "$archive"
+  pending="$(mktemp "$BACKUP_DIR/.usagewidget-$stamp.XXXXXX")"
+  if ! tar -czf "$pending" -C "$work" .; then
+    rm -rf -- "$work" "$pending"
+    die "archive creation failed"
+  fi
+  rm -rf -- "$work"
+  # Publish without replacing an existing recovery point, even during concurrent backups.
+  while ! ln -T -- "$pending" "$archive" 2>/dev/null; do
+    if [[ ! -e $archive && ! -L $archive ]]; then
+      rm -f -- "$pending"
+      die "archive publication failed"
+    fi
+    sequence=$((sequence + 1))
+    printf -v archive '%s/usagewidget-%s_%06d.tar.gz' "$BACKUP_DIR" "$stamp" "$sequence"
+  done
+  rm -f -- "$pending"
+  say "$archive"
 }
 
 validate_restore_database() {

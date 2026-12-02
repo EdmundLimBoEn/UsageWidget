@@ -205,6 +205,23 @@ for _ in fresh existing; do
   chmod 0777 "$BACKUP_DIR"
 done
 
+# Two backups started in the same second must retain distinct database contents.
+(
+  date() { printf '20260719T000000Z\n'; }
+  BACKUP_DIR="$TEST_DIR/same-second-backups"
+  printf 'OTHER=fixture\n' >"$ENV_FILE"
+  database "$DATA_DIR/usagewidget.db" first
+  first_archive=$(do_backup)
+  database "$DATA_DIR/usagewidget.db" second
+  second_archive=$(do_backup)
+  [[ $first_archive != "$second_archive" ]]
+  [[ $(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'usagewidget-*.tar.gz' | sort | tail -1) == "$second_archive" ]]
+  command tar -xOzf "$first_archive" ./usagewidget.db >"$TEST_DIR/first.db"
+  command tar -xOzf "$second_archive" ./usagewidget.db >"$TEST_DIR/second.db"
+  [[ $(rows "$TEST_DIR/first.db") == first ]]
+  [[ $(rows "$TEST_DIR/second.db") == second ]]
+)
+
 # A missing configured source must not create a database or an archive.
 missing_db="$DATA_DIR/missing database.db"
 printf 'DB_PATH="%s"\n' "$missing_db" >"$ENV_FILE"
