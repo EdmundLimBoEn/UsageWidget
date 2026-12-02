@@ -369,3 +369,28 @@ func TestNormalizeLimitsV1NegativePercentUsed(t *testing.T) {
 		t.Fatalf("got %g%% used, %g%% remaining; want 0%% used, 100%% remaining", w.UsedPercent, w.RemainingPercent)
 	}
 }
+
+func TestNormalizeLimitsV1CreditsOnly(t *testing.T) {
+	body := `{"schema":"crossusage.limits.v1","providers":{
+		"codex":{"resources":{"credits":{"kind":"balance","unit":"credits","available":7}}},
+		"claude":{"resources":{"credits":{"kind":"balance","unit":"credits","available":0}}},
+		"cursor":{"resources":{"credits":{"kind":"balance","unit":"usd","available":10}}},
+		"copilot":{"resources":{"credits":{"kind":"balance","unit":"credits"}}},
+		"openai":{"resources":{"credits":{"kind":"balance","unit":"credits","available":5}}}
+	}}`
+	snap, err := Normalize([]byte(body), 5, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"codex": 7, "claude_code": 0}
+	if len(snap.Providers) != len(want) {
+		t.Fatalf("expected only catalog providers with valid credit balances, got %+v", snap.Providers)
+	}
+	for _, p := range snap.Providers {
+		count, ok := want[p.ID]
+		if !ok || p.Credits == nil || p.Credits.AvailableCount != count || len(p.Windows) != 0 || p.Error != "" || p.Stale {
+			t.Fatalf("unexpected credits-only provider: %+v", p)
+		}
+		delete(want, p.ID)
+	}
+}
