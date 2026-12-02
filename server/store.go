@@ -571,8 +571,18 @@ func (s *Store) UpsertDevice(deviceID, apnsToken, widgetToken string) error {
 
 // Nil tokens preserve existing values; pointers to empty strings clear them.
 func (s *Store) upsertDevice(deviceID string, apnsToken, widgetToken *string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin upsert device: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM device_test_results WHERE device_id = ? AND EXISTS (
+		SELECT 1 FROM devices WHERE device_id = ? AND (apns_token != COALESCE(?, apns_token) OR widget_token != COALESCE(?, widget_token))
+	)`, deviceID, deviceID, apnsToken, widgetToken); err != nil {
+		return fmt.Errorf("store: invalidate device test result: %w", err)
+	}
 	// Generate a new identity only on insertion; updates preserve the device lifetime.
-	result, err := s.db.Exec(
+	result, err := tx.Exec(
 		`INSERT INTO devices (device_id, apns_token, widget_token, updated_at, registration_generation)
 		 SELECT ?, COALESCE(?, ''), COALESCE(?, ''), ?, lower(hex(randomblob(16)))
 		 WHERE (SELECT COUNT(*) FROM devices) < ? OR EXISTS (SELECT 1 FROM devices WHERE device_id = ?)
@@ -589,7 +599,7 @@ func (s *Store) upsertDevice(deviceID string, apnsToken, widgetToken *string) er
 	if rows == 0 {
 		return fmt.Errorf("%w (maximum %d)", ErrDeviceLimit, s.maxDevices)
 	}
-	return nil
+	return tx.Commit()
 }
 
 type Device struct {
