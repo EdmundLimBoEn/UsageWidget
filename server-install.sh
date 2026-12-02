@@ -434,7 +434,7 @@ do_install() {
   if ! grep -q '^APNS_KEY_PATH=' "$ENV_FILE"; then warn "APNs is not configured; installed in dashboard-only mode. Add APNS_KEY_PATH, APNS_KEY_ID, APNS_TEAM_ID, and APNS_BUNDLE_ID when ready."; fi
 }
 
-do_update() {
+do_update() (
   check_platform
   local version url tmp arch_name asset
   if [[ -z $REQUESTED_VERSION ]]; then REQUESTED_VERSION="$(curl -fsSL https://api.github.com/repos/EdmundLimBoEn/UsageWidget/releases/latest | jq -er '.tag_name' | sed 's/^v//')"; fi
@@ -446,8 +446,8 @@ do_update() {
   curl -fL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256"
   (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "release archive checksum verification failed"
   tar -xzf "$tmp/$asset" -C "$tmp"
-  exec "$tmp/usagewidget-$version-linux-$arch_name/server-install.sh" install --version "$version" --collector-user "$(systemctl show usagewidget-collector -p User --value)" --public-url "$(read_env USAGEWIDGET_PUBLIC_URL)"
-}
+  "$tmp/usagewidget-$version-linux-$arch_name/server-install.sh" install --version "$version" --collector-user "$(systemctl show usagewidget-collector -p User --value)" --public-url "$(read_env USAGEWIDGET_PUBLIC_URL)"
+)
 
 do_doctor() {
   local service=false database=false schema=0 version=unknown collector=unknown apns=false
