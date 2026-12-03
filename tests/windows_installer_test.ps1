@@ -34,10 +34,22 @@ goto next
         if ($Name -ne "tailscale.exe") { throw "Unexpected command lookup" }
         [pscustomobject]@{ Source = $stub }
     }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $taskState = @{ Task = $null; Registered = 0; Started = 0; Force = $false }
+    function Get-ScheduledTask {
+        param($TaskPath)
+        if ($TaskPath -ne '\') { throw "Wrong task path" }
+        $taskState.Task
+    }
     function New-ScheduledTaskAction { param($Execute, $Argument) @{} }
     function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) @{} }
-    function Register-ScheduledTask { param($TaskName, $Action, $Trigger, [switch]$Force) }
-    function Start-ScheduledTask { param($TaskName) }
+    function Register-ScheduledTask {
+        param($TaskName, $TaskPath, $Action, $Trigger, $User, [switch]$Force)
+        $taskState.Registered++
+        $taskState.Force = [bool]$Force
+        if ($User -ne $identity.Name) { throw "Wrong registration user" }
+    }
+    function Start-ScheduledTask { param($TaskName, $TaskPath) $taskState.Started++ }
     $expectedHealthUrl = "http://127.0.0.1:18377/v1/health"
     function Invoke-RestMethod {
         param($Headers, $Uri)
@@ -49,6 +61,18 @@ goto next
         @{ service = "ok" }
     }
 
+    $taskState.Task = [pscustomobject]@{
+        TaskName = "UsageWidget Server"
+        Principal = [pscustomobject]@{ UserId = "S-1-5-32-546" }
+    }
+    $failure = $null
+    try { & $installer } catch { $failure = $_.Exception.Message }
+    if ($failure -ne "UsageWidget Server task belongs to another user" -or $taskState.Registered -ne 0 -or $taskState.Started -ne 0) {
+        throw "Installer did not leave the foreign task untouched (failure: $failure)"
+    }
+    Write-Host "Windows installer foreign task ownership test passed"
+
+    $taskState.Task = $null
     $failure = $null
     try {
         & $installer 6>&1 | ForEach-Object { $script:output += "$_" }
@@ -61,11 +85,18 @@ goto next
     if ($healthState.Calls -ne 0 -or ($script:output -match "UsageWidget is healthy")) {
         throw "Installer continued toward public pairing after Serve failed"
     }
+    if ($taskState.Registered -ne 1 -or $taskState.Started -ne 1 -or $taskState.Force) {
+        throw "Fresh installation did not register without replacement"
+    }
     Write-Host "Windows installer Serve failure test passed"
 
     # Allow Serve to succeed, then stop after verifying both health requests,
     # before the installer attempts to execute the pairing binary.
     (Get-Content -LiteralPath $stub -Raw).Replace("exit /b 23", "exit /b 0") | Set-Content -LiteralPath $stub -Encoding ascii
+    $taskState.Task = [pscustomobject]@{
+        TaskName = "UsageWidget Server"
+        Principal = [pscustomobject]@{ UserId = $identity.Name }
+    }
     function Start-Sleep { param($Seconds) }
     $failure = $null
     try {
@@ -75,6 +106,9 @@ goto next
     }
     if ($failure -ne "Final health check reached" -or $healthState.Calls -ne 2) {
         throw "Installer did not check health twice on the configured port (calls: $($healthState.Calls), failure: $failure)"
+    }
+    if ($taskState.Registered -ne 2 -or $taskState.Started -ne 2 -or -not $taskState.Force) {
+        throw "Same-user installation did not update the task"
     }
     Write-Host "Windows installer configured health port test passed"
 

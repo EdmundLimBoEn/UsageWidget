@@ -5,6 +5,21 @@ $dataDirectory = Join-Path $env:LOCALAPPDATA "UsageWidget"
 $configPath = Join-Path $dataDirectory "server.json"
 $launcher = Join-Path $root "start-server.ps1"
 $qr = Join-Path $root "bin\usagewidget-qr.exe"
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq "UsageWidget Server"
+if ($task) {
+    $owner = $task.Principal.UserId
+    if ($owner -notmatch '^S-1-') {
+        try {
+            $owner = ([Security.Principal.NTAccount]$owner).Translate([Security.Principal.SecurityIdentifier]).Value
+        } catch {
+            throw "Cannot verify UsageWidget Server task owner"
+        }
+    }
+    if ($owner -ne $identity.User.Value) { throw "UsageWidget Server task belongs to another user" }
+}
+
 New-Item -ItemType Directory -Force -Path $dataDirectory | Out-Null
 
 $tailscale = (Get-Command tailscale.exe -ErrorAction SilentlyContinue).Source
@@ -51,9 +66,9 @@ if ($listenHost -eq "" -or $listenHost -eq "0.0.0.0") { $listenHost = "127.0.0.1
 if ($listenHost -eq "[::]") { $listenHost = "[::1]" }
 $localUrl = "http://${listenHost}:$port"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`""
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-Register-ScheduledTask -TaskName "UsageWidget Server" -Action $action -Trigger $trigger -Force | Out-Null
-Start-ScheduledTask -TaskName "UsageWidget Server"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+Register-ScheduledTask -TaskName "UsageWidget Server" -TaskPath '\' -Action $action -Trigger $trigger -User $identity.Name -Force:([bool]$task) | Out-Null
+Start-ScheduledTask -TaskName "UsageWidget Server" -TaskPath '\'
 & $tailscale serve --bg --https=443 --set-path=/usagewidget $localUrl | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Tailscale Serve failed (exit code $LASTEXITCODE)" }
 $headers = @{ Authorization = "Bearer $($config.USAGEWIDGET_TOKEN)" }

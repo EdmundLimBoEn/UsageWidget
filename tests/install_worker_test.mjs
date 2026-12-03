@@ -47,6 +47,8 @@ assert.match(windowsScript, /install-server\.ps1/);
 // Both bootstrappers must stop only the daemon at the destination executable.
 for (const script of [unixScript.replaceAll('\\$', '$').replaceAll('\\\\', '\\'), windowsScript]) {
   assert.match(script, /\$app=Join-Path \$env:LOCALAPPDATA 'UsageWidget\\App';\s*\$daemon=Join-Path \$app 'bin\\usagewidgetd\.exe';\s*Get-Process usagewidgetd -ErrorAction SilentlyContinue\|Where-Object \{ \$_\.Path -ieq \$daemon \}\|Stop-Process -Force;/);
+  assert.doesNotMatch(script, /Stop-ScheduledTask -TaskName/);
+  assert.match(script, /if\(\$task\)\{[^}]*?Principal\.UserId[\s\S]*?throw 'UsageWidget Server task belongs to another user'[\s\S]*?Stop-ScheduledTask -InputObject \$task/);
   assert.doesNotMatch(script, /Get-Process usagewidgetd -ErrorAction SilentlyContinue\s*\|\s*Stop-Process/);
 }
 
