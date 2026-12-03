@@ -741,7 +741,14 @@ func (a *API) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			return setErr
 		}
 		settings, setErr = readSettingsTx(tx)
-		return setErr
+		if setErr != nil {
+			return setErr
+		}
+		if req.NotificationsEnabled != nil || req.HiddenProviders != nil ||
+			req.AlertOverrides != nil || req.DefaultRepeatIntervalMinutes != nil {
+			return invalidateIneligibleAlerts(tx, settings)
+		}
+		return nil
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

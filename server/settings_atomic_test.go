@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -100,5 +102,85 @@ func TestLegacySettingsCleanupRollsBackTogether(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatalf("%s changed during failed cleanup: got %q, want %q, err %v", key, got, want, err)
 		}
+	}
+}
+
+func TestOptOutInvalidatesEntireAlertQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name, disable, enable, eventType string
+	}{
+		{"global", `{"notificationsEnabled":false}`, `{"notificationsEnabled":true}`, "credits_increase"},
+		{"hidden", `{"hiddenProviders":["codex"]}`, `{"hiddenProviders":[]}`, "credits_increase"},
+		{"provider", `{"alertOverrides":[{"providerID":"codex","rule":{"enabled":false,"earlyThresholdPct":80,"dangerThresholdPct":10}}]}`, `{"alertOverrides":[]}`, "credits_increase"},
+		{"window", `{"alertOverrides":[{"providerID":"codex","windowID":"codex.session","rule":{"enabled":false,"earlyThresholdPct":80,"dangerThresholdPct":10}}]}`, `{"alertOverrides":[]}`, "credits_increase"},
+		{"repeat", `{"defaultRepeatIntervalMinutes":0}`, `{"defaultRepeatIntervalMinutes":60}`, "danger_reminder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, store := newTestAPI(t)
+			put := func(body string) {
+				t.Helper()
+				rec := doRequest(t, api, http.MethodPut, "/v1/settings", "secret-token", []byte(body))
+				if rec.Code != http.StatusOK {
+					t.Fatal(rec.Body.String())
+				}
+			}
+			put(tc.enable)
+			if err := store.UpsertDevice("phone", "phone", ""); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i <= pendingAlertBatchSize; i++ {
+				if err := store.enqueueAlert(Event{Key: fmt.Sprint(i), Type: tc.eventType, ProviderID: "codex", WindowID: "codex.session"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name != "global" {
+				if err := store.enqueueAlert(Event{Key: "unaffected", Type: "credits_increase", ProviderID: "cursor", WindowID: "cursor.session"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put(tc.disable)
+			var count int
+			want := 0
+			if tc.name != "global" {
+				want = 1
+			}
+			if err := store.db.QueryRow("SELECT count(*) FROM pending_alerts").Scan(&count); err != nil || count != want {
+				t.Errorf("queue immediately after opt-out = %d, want %d, err=%v", count, want, err)
+			}
+			n := &retryAlertNotifier{attempts: map[string]int{}}
+			poller := NewPoller(store, nil, n, nil)
+			poller.dispatch(context.Background(), false)
+			put(tc.enable)
+			poller.dispatch(context.Background(), false)
+			if len(n.events) != want || (want == 1 && n.events[0].Key != "unaffected") {
+				t.Fatalf("unexpected deliveries after opt-out: %+v", n.events)
+			}
+		})
+	}
+}
+
+func TestOptOutRollsBackIfQueueInvalidationFails(t *testing.T) {
+	api, store := newTestAPI(t)
+	if err := store.UpsertDevice("phone", "phone", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.enqueueAlert(Event{Key: "pending", Type: "credits_increase", ProviderID: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_invalidation BEFORE DELETE ON pending_alerts
+		BEGIN SELECT RAISE(ABORT, 'forced invalidation failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rec := doRequest(t, api, http.MethodPut, "/v1/settings", "secret-token", []byte(`{"notificationsEnabled":false}`))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d: %s", rec.Code, rec.Body)
+	}
+	settings, err := loadSettings(store)
+	if err != nil || !settings.NotificationsEnabled {
+		t.Fatalf("failed invalidation changed preferences: enabled=%v err=%v", settings.NotificationsEnabled, err)
+	}
+	pending, err := store.pendingAlerts()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("failed invalidation changed queue: pending=%d err=%v", len(pending), err)
 	}
 }
