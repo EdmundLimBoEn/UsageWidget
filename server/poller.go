@@ -447,10 +447,6 @@ func (p *Poller) dispatchAlerts(ctx context.Context, changed bool, result *dispa
 		result.Detail = "could not load snapshot for alert validation"
 		return
 	}
-	hidden := make(map[string]bool, len(settings.HiddenProviders))
-	for _, id := range settings.HiddenProviders {
-		hidden[canonicalProviderID(id)] = true
-	}
 	alertDeadline := time.Now().Add(sharedPollTimeout)
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(alertDeadline) {
 		alertDeadline = deadline
@@ -469,8 +465,7 @@ func (p *Poller) dispatchAlerts(ctx context.Context, changed bool, result *dispa
 		}
 		event := alert.Event
 		rule := settings.EffectiveRule(event.ProviderID, event.WindowID)
-		if !settings.NotificationsEnabled || !rule.Enabled || hidden[canonicalProviderID(event.ProviderID)] ||
-			(event.Type == "danger_reminder" && rule.RepeatIntervalMinutes <= 0) {
+		if !alertEligible(settings, event, rule) {
 			// Discard alerts made ineligible by current preferences so they cannot
 			// reappear later when notifications are enabled again.
 			if err := p.store.acknowledgeAlert(event.Key, alert.DeviceID); err != nil {
