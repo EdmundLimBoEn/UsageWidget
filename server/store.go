@@ -899,6 +899,61 @@ func (s *Store) expireOldAlerts(now time.Time) error {
 	return err
 }
 
+func alertEligible(settings Settings, event Event, rule AlertRule) bool {
+	if !settings.NotificationsEnabled || !rule.Enabled ||
+		(event.Type == "danger_reminder" && rule.RepeatIntervalMinutes <= 0) {
+		return false
+	}
+	for _, id := range settings.HiddenProviders {
+		if canonicalProviderID(id) == canonicalProviderID(event.ProviderID) {
+			return false
+		}
+	}
+	return true
+}
+
+// Invalidate the whole queue in the same transaction as the preference update,
+// not just the next delivery batch.
+func invalidateIneligibleAlerts(tx *sql.Tx, settings Settings) error {
+	if !settings.NotificationsEnabled {
+		_, err := tx.Exec("DELETE FROM pending_alerts")
+		return err
+	}
+
+	rows, err := tx.Query("SELECT rowid, payload FROM pending_alerts")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ineligible []int64
+	for rows.Next() {
+		var id int64
+		var payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return err
+		}
+		var event Event
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			return err
+		}
+		if !alertEligible(settings, event, settings.EffectiveRule(event.ProviderID, event.WindowID)) {
+			ineligible = append(ineligible, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ineligible {
+		if _, err := tx.Exec("DELETE FROM pending_alerts WHERE rowid = ?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) pendingAlerts() ([]pendingAlert, error) {
 	if err := s.expireOldAlerts(time.Now()); err != nil {
 		return nil, err
