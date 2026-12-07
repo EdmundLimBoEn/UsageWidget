@@ -37,7 +37,12 @@ public struct APIClient: Sendable {
     public static func normalizedBaseURL(_ string: String) -> URL? {
         var s = string.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasSuffix("/") { s.removeLast() }
-        return URL(string: s)
+        guard let url = URL(string: s), isSecureServerURL(url) else { return nil }
+        return url
+    }
+
+    static func isSecureServerURL(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.isEmpty == false
     }
 
     public func fetchSnapshot() async throws -> Snapshot {
@@ -65,7 +70,7 @@ public struct APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: SecureRedirectDelegate())
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
@@ -106,7 +111,9 @@ public struct APIClient: Sendable {
     }
 
     public func makeRequest(path: String, method: String) throws -> URLRequest {
-        guard let url = Self.resolve(base: baseURL, path: path) else {
+        guard Self.isSecureServerURL(baseURL),
+              let url = Self.resolve(base: baseURL, path: path),
+              Self.isSecureServerURL(url) else {
             throw APIError.invalidBaseURL
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -130,7 +137,7 @@ public struct APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: SecureRedirectDelegate())
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
@@ -146,6 +153,18 @@ public struct APIClient: Sendable {
         } catch {
             throw APIError.decoding(String(describing: error))
         }
+    }
+}
+
+final class SecureRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        guard let url = request.url, APIClient.isSecureServerURL(url) else { return nil }
+        return request
     }
 }
 
