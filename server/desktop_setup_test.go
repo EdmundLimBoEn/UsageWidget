@@ -163,9 +163,28 @@ if sys.argv[1] == "kickstart":
 				args := []string{entry}
 				if windows {
 					// Replace only OS integration; execute both real setup and launcher scripts.
-					wrapper := `function New-ScheduledTaskAction {}
-function New-ScheduledTaskTrigger {}
-function Register-ScheduledTask {}
+					// The type accelerator substitutes the Windows-only .NET identity API on Linux.
+					wrapper := `class TestWindowsIdentity {
+    static [object] GetCurrent() { return [pscustomobject]@{ Name = 'TEST\setup-test'; User = @{ Value = 'S-1-5-21-123' } } }
+}
+$accelerators = [psobject].Assembly.GetType('System.Management.Automation.TypeAccelerators')
+$accelerators::Add('Security.Principal.WindowsIdentity', [TestWindowsIdentity])
+function Get-ScheduledTask {
+    param($TaskPath)
+    if ($TaskPath -ne '\') { throw 'wrong task path' }
+}
+function New-ScheduledTaskAction { return 'test-action' }
+function New-ScheduledTaskTrigger {
+    param([switch]$AtLogOn, $User)
+    if (-not $AtLogOn -or $User -ne 'TEST\setup-test') { throw 'wrong logon trigger' }
+    return 'test-trigger'
+}
+function Register-ScheduledTask {
+    param($TaskName, $TaskPath, $Action, $Trigger, $User, [switch]$Force)
+    if ($TaskName -ne 'UsageWidget Server' -or $TaskPath -ne '\' -or
+        $Action -ne 'test-action' -or $Trigger -ne 'test-trigger' -or
+        $User -ne 'TEST\setup-test' -or $Force) { throw 'wrong fresh task registration' }
+}
 function Start-ScheduledTask {
     & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $env:SETUP_TEST_DIR 'start-server.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'daemon failed' }
